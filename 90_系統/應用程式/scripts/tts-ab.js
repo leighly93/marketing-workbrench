@@ -397,10 +397,12 @@ function checkPauseSafety(text) {
   return problems;
 }
 
+const { moneyFix } = require("./speech-money"); // 跟 run.js 同一支，$金額唸成「…元」
+
 function maybeNumFix(text) {
   if (!USE_NUMFIX) return text;
-  const after = numFix(text);
-  if (after !== text) console.log("年份／股號轉中文：有改（--dry 可看轉完的全文）");
+  const after = moneyFix(numFix(text));
+  if (after !== text) console.log("年份／$金額轉中文：有改（--dry 可看轉完的全文）");
   return after;
 }
 

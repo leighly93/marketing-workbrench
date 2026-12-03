@@ -664,6 +664,8 @@ function stripSpeechHyphens(text) {
  *      要復活的話得連這個一起處理，不是把 regex 貼回來就好。）
  * ⚠️ **要與 scripts/tts-ab.js 的同名函式保持一致**（同 DICT 的規矩）。
  */
+const { moneyFix } = require("./scripts/speech-money");
+
 const CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
 
 function digitsToCn(str) {
@@ -694,6 +696,8 @@ function cleanScript(raw) {
   cleaned = stripSpeechHyphens(cleaned);
   // 年份轉中文數字（同上，只動 TTS 這份）
   cleaned = numFix(cleaned);
+  // $金額唸成「…元」不唸美元（同上，只動 TTS 這份，見 scripts/speech-money.js）
+  cleaned = moneyFix(cleaned);
   return cleaned;
 }
 
@@ -766,9 +770,10 @@ function cleanSegmentText(text) {
     .replace(/\(shot:[^)]*\)/gi, "");
   out = out.replace(/[\[{【（][^\]}\]）】]*[\]}\]）】]/g, "");
   out = out.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
-  // 跟單人 path 一致：減號不進 TTS、年份轉中文
+  // 跟單人 path 一致：減號不進 TTS、年份轉中文、$金額唸成元
   out = stripSpeechHyphens(out);
   out = numFix(out);
+  out = moneyFix(out);
   return out;
 }
 
