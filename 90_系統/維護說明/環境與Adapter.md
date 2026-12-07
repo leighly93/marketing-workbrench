@@ -129,6 +129,17 @@ whisper 分 30 秒 window 解碼，會在某些切點把一句話的結束時間
 
 [動態小影片測試](../測試/動態小影片.test.js) 驗證參數契約、時間定位與失敗降級；不呼叫 `claude`。
 
+## HeyGen 講者引擎
+
+2026-12-07 起預設 **Avatar 6 Turbo**（`engine.type: "heygen-avatar-6-turbo"`），原本是 Avatar IV。設定在 `run.js` 的 `HEYGEN_ENGINE`。
+
+- **輸入輸出不變**：仍是 `POST /v3/videos`，輸入是 photo avatar 的 look ID，加上 MiniMax 音檔（`audio_asset_id`／`audio_url`）或文字＋聲音（`script`＋`voice_id`）；輸出仍是 1080p 的 `heygen.mp4`，大盤小報 16:9、其他 9:16，片長等於音檔長度。
+- **限制**：Avatar 6 不吃 `expressiveness`（只有 IV 才送），手勢改由 `engine.motion_expressiveness`（`default`／`less`）與 `motion_prompt` 控制，目前都不送。解析度只有 1080p／2K。
+- **失敗**：Turbo 被拒時自動改用 `avatar_iv` 重送一次（建立失敗不扣點，換新的 Idempotency-Key）；整批退回舊引擎用 `--avatar-iv`。
+- **費用與速度**（2026-12-04 同一段 10 秒音檔實測，單次樣本）：IV $0.035／秒、生成 292 秒；6 Turbo $0.045／秒、生成 55 秒。
+- **已知問題**：Avatar 6 依稿子配手勢，講數字時可能比錯手指，尚未處理。
+- 2026-12-07 確認 `run.js` 與 `共用素材/avatar-pairs.json` 的 38 支主播都支援 Turbo；新換主播先查 `GET /v3/avatars/looks/<id>` 的 `supported_api_engines`。
+
 ## 參考
 
 - [Docker：固定基底 digest 與建置實務](https://docs.docker.com/build/building/best-practices/)

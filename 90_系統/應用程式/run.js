@@ -73,8 +73,8 @@ const SKIP_GENERATE = process.argv.includes("--skip-generate");
 //   --heygen-v2：整批退回舊端點 —— 文字驅動與音訊驅動都走 /v2/videos、音檔上傳走 upload.heygen.com/v1/asset
 //                （2026-08-24 起預設全部 v3：/v3/videos ＋ /v3/assets。HeyGen 公告 v1/v2 在
 //                 2026-10-31 之後退役，所以這個旗標只是過渡期退路，十月底之後就沒用了）
-//   --avatar-iii：引擎改用 Avatar III（便宜 7~13%，但 2026-08-20 使用者實際出片後回報表情沒對上，
-//                 所以預設維持 Avatar IV。要再評估請用正式長度的稿子比，別用 5 秒短片）
+//   --avatar-iv ：引擎退回 Avatar IV（2026-12-07 起預設 Avatar 6 Turbo；IV 每秒便宜約 2 成，但生成慢約 5 倍、手勢少）
+//   --avatar-iii：引擎改用 Avatar III（2026-08-20 使用者實際出片後回報表情沒對上，不建議）
 const NO_SPEED = process.argv.includes("--no-speed");
 
 // ⚠️ 2026-09-22：--with-ad（焦點股日報投廣套框版）與 --brand=（投廣模板品牌切換）隨著
@@ -915,8 +915,21 @@ function speedUpHeygen(heygenPath, whoLabel) {
 
 // ── HeyGen API ────────────────────────────
 
-// ── 引擎（2026-08-20 使用者定案：維持 avatar_iv）────────────
-// photo avatar 的官方費率：avatar_iii $0.0433/秒、avatar_iv $0.05/秒、avatar_v $0.0667/秒。
+// ── 引擎（2026-12-07 使用者定案：預設改 Avatar 6 Turbo）────────────
+// HeyGen 2026-11-17 推出 Avatar 6，v3 的 engine.type 吃 "heygen-avatar-6"／"heygen-avatar-6-turbo"。
+// 2026-12-04 用大盤小報主播（f2fa9c8e…）、同一段 10 秒 MiniMax 音檔、1080p 16:9 實測：
+//   avatar_iv              扣 $0.35（$0.035/秒）  HeyGen 生成 292 秒  幾乎只低頭寫字，手很少動
+//   heygen-avatar-6-turbo  扣 $0.45（$0.045/秒）  HeyGen 生成  55 秒  表情、手勢明顯多，較真實
+// 一支 80 秒的大盤小報約 $2.8 → $3.6；生成快約 5 倍（單次樣本）。
+// 已知問題：Avatar 6 會依稿子自己配手勢，講數字時可能比錯手指（使用者在網頁版看到）。
+//   要壓手勢可試 engine.motion_expressiveness: "less" 或 motion_prompt（Avatar 6 都吃），尚未實測。
+// 2026-12-07 查過 run.js 與 avatar-pairs.json 全部 38 支 photo avatar，supported_api_engines 都含 Turbo。
+// 高品質版 heygen-avatar-6 沒測，照網頁點數推約 Turbo 的 2 倍。
+// 退回舊引擎：指令加 --avatar-iv（不必改程式）；Turbo 被拒時下方兩支 create 也會自動改用 avatar_iv 重試一次。
+//
+// ── 以下是 Avatar IV 時代的紀錄（2026-08-20 使用者定案維持 avatar_iv）──
+// 當時程式記的費率：avatar_iii $0.0433/秒、avatar_iv $0.05/秒、avatar_v $0.0667/秒
+// （2026-12 實測 avatar_iv 只扣 $0.035/秒，費率已變）。
 // 實測同一段 25 字（都生成 5.24 秒）：III 扣 14 單位、IV 扣 15 —— 差只有 7~13%。
 // **走過一輪 III 又改回來，不要再試第三次**：
 //   2026-08-19 用 5 秒短測試片比對，使用者看不出差別 → 一度把預設改成 avatar_iii 省 10%。
@@ -926,7 +939,9 @@ function speedUpHeygen(heygenPath, whoLabel) {
 // 真的要再試 III：指令加 --avatar-iii（不必改程式），但請用「正式長度的稿子」比，別再用 5 秒短片。
 // ⚠️ 想省 2/3 只能換 avatar 類型（Studio Avatar／Digital Twin 才吃 $0.0167/秒＝1 單位/秒），
 //    照片主播在任何引擎上都拿不到那一檔（見 99_封存/2026-09-10_第一批整理/舊說明與Agent紀錄/docs/tasks.md 雷區）。
-const HEYGEN_ENGINE = process.argv.includes("--avatar-iii") ? "avatar_iii" : "avatar_iv";
+const HEYGEN_ENGINE = process.argv.includes("--avatar-iv") ? "avatar_iv"
+  : process.argv.includes("--avatar-iii") ? "avatar_iii"
+  : "heygen-avatar-6-turbo";
 
 // Avatar IV 手部/身體動作提示（只有 photo avatar + avatar_iv 吃）。要微調手勢就改這裡。
 // 2026-08-19：改成 null＝三個 payload 都不送 motion_prompt。當初以為帶它是 2:1 雙倍計費，
@@ -965,7 +980,7 @@ const HEYGEN_FIT = "cover";
 
 // ── v3 vs v2（2026-08-17）────────────────
 // 固定主播三條線（文字驅動）走 POST /v3/videos，理由：
-//   ① Avatar IV 是 v3 的「預設引擎」，官方文件現在只寫 v3；我們仍明示 engine.type = avatar_iv
+//   ① Avatar IV 是 v3 的「預設引擎」，官方文件現在只寫 v3；我們一律明示 engine.type（見 HEYGEN_ENGINE，2026-12-07 起 Avatar 6 Turbo）
 //   ② v3 才有 voice_settings（speed / pitch / locale）——調語速不必再靠 ffmpeg 硬壓
 //   ③ 官方明講 <break time="0.3s"/> 標籤適用於 POST /v3/videos 的 script 欄位（唯一支援的標籤，
 //      不要包 <speak>，會多唸出音節）。這是修「中文分詞斷錯句」的正解。
@@ -1277,7 +1292,7 @@ async function createHeyGenVideoTextDrivenV2(scriptText, avatarId, voiceId, titl
 
 // v3 版（預設路徑）。跟 v2 的差別：
 //   - 多了必填的 type: "avatar"
-//   - engine.type 明示引擎（預設 avatar_iv，見 HEYGEN_ENGINE；--avatar-iii 可換便宜的）
+//   - engine.type 明示引擎（預設 heygen-avatar-6-turbo，見 HEYGEN_ENGINE；--avatar-iv 退回舊引擎）
 //   - 多了 voice_settings（speed / pitch / locale）與 brand_glossary_id
 //   - script 欄位吃 <break time="0.3s"/> 標籤
 // engine 參數是給「被拒時自動退回 avatar_iv」用的，正常呼叫不要自己傳。
@@ -1322,7 +1337,7 @@ async function createHeyGenVideoTextDrivenV3(scriptText, avatarId, voiceId, titl
   if (!res.ok || !videoId) {
     console.error(`HeyGen /v3/videos 回應（HTTP ${res.status}）：`, JSON.stringify(data, null, 2));
     logHeyGenResponseHeaders(res);
-    // 這支 avatar 可能不支援 avatar_iii（投廣模板的隨機池 AVATAR_IDS 沒有逐一驗過），
+    // 這支 avatar 可能不支援目前的引擎（2026-12-07 已逐一驗過支援 Avatar 6 Turbo，之後新增的 look 沒驗），
     // 或參數跟引擎不合。建立失敗不扣點，所以直接用 avatar_iv 重試一次，不要讓整支片死掉。
     if (engine !== "avatar_iv") {
       log(`⚠️ ${engine} 被拒，自動改用 avatar_iv 重試一次（建立失敗不扣點）`);
