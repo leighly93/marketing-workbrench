@@ -304,3 +304,31 @@ test('重新出片：給 Claude 的指示只放進新工作，不會從來源工
   assert.equal(without.claudeNote, null);
   assert.equal(fs.existsSync(newWorkFile(root, without, 'input', 'claude-note.txt')), false);
 });
+
+// 2026-12-14 分段產講者：製作快照裡的 heygen.mp4 是「只產動態蓋不到的時間」組回來的，
+// 哪幾段是真的講者記在 heygen-coverage.json。重新出片要跟著影片一起帶，
+// 出片前檢查才知道計畫頁改過動態後哪裡要補產；沒帶的話會當成整支都是真的講者，被蓋住那段就露出靜止畫面。
+test('重新出片：分段產的講者影片，覆蓋紀錄跟著一起帶到新工作', async (t) => {
+  const root = fixture(t);
+  const src = doneJob(root);
+  const cov = { by: 'segmented', audioSec: 90.54, parts: [{ start: 0, end: 50.767 }, { start: 73.2, end: 90.54 }], videoBytes: 24 };
+  write(workFile(root, src, 'state', 'public', 'heygen-coverage.json'), cov);
+  const request = loadServer(root, { childProcess: 假子程序, idleTimers: true });
+
+  const r = await request('POST', `/api/jobs/${src}/redo`, {});
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(newWorkFile(root, r.body.job, 'input', 'heygen-coverage.json'), 'utf8')), cov);
+});
+
+test('重新出片：素材裡是自己上傳的整支講者影片 → 不帶快照的覆蓋紀錄', async (t) => {
+  const root = fixture(t);
+  const src = doneJob(root);
+  write(workFile(root, src, 'input', 'heygen.mp4'), '自己上傳的整支講者');
+  write(workFile(root, src, 'state', 'public', 'heygen-coverage.json'), { parts: [{ start: 0, end: 1 }] });
+  const request = loadServer(root, { childProcess: 假子程序, idleTimers: true });
+
+  const r = await request('POST', `/api/jobs/${src}/redo`, {});
+  assert.equal(r.status, 200);
+  assert.equal(fs.readFileSync(newWorkFile(root, r.body.job, 'input', 'heygen.mp4'), 'utf8'), '自己上傳的整支講者');
+  assert.equal(fs.existsSync(newWorkFile(root, r.body.job, 'input', 'heygen-coverage.json')), false);
+});

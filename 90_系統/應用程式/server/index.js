@@ -446,6 +446,8 @@ function clearWorkspaceInputs() {
   rmrf(path.join(pub, SHOT_NAMES_FILE));
   // 「照修正重新出片」鎖住的段落（2026-11-17）：別支的留著會把不相干的圖硬塞進這支
   rmrf(path.join(pub, CLAUDE_FIXED_FILE));
+  // 分段產講者的覆蓋紀錄（2026-12-14）：別支的留著，會把這支整支的講者影片當成分段產的去補產
+  rmrf(path.join(pub, HEYGEN_COVERAGE_FILE));
   // 重新出片的 OCR 沿用檔同理（2026-09-18）。run.js 那邊本來就會逐張比對 md5、對不上不沿用，
   // 所以留著也不會誤用；但殘留檔本身就是坑（同一類的「撞名截圖用到上一支的尺寸」踩過），
   // 這支工作沒帶沿用檔就不該在 public 看到別人的。
@@ -913,6 +915,9 @@ function motionEntriesFor(job) {
 const CLAUDE_NOTE_FILE = 'claude-note.txt';
 /** 「照修正重新出片」：上一支檢查配圖時人改過的段落，鎖住照人的（claude-shot-plan.js 的 --fixed） */
 const CLAUDE_FIXED_FILE = 'claude-fixed.json';
+// 分段產講者（2026-12-14）：heygen.mp4 哪幾段是真的講者（run.js 寫在 public/）。
+// 跟 heygen.mp4 綁在一起走：製作快照（public 整包）、重新出片（跟著講者影片複製）、出片前補產後回寫快照。
+const HEYGEN_COVERAGE_FILE = 'heygen-coverage.json';
 
 /**
  * Claude 排的計畫寫進 claude-plans.jsonl；重新出片有寫指示的話，修正紀錄記一筆「Claude指示」
@@ -2270,6 +2275,29 @@ function stageJobInputs(job) {
   copyRecursive(jobPath(job.id, 'input', 'script.txt'), path.join(ROOT, 'public', 'script.txt'));
 }
 
+/**
+ * 出片前補產過講者（run.js ensureAvatarCoverage）→ 補好的 heygen.mp4 與覆蓋紀錄寫回製作快照，
+ * 重新出片拿到的才是補好的那支，不會再花一次 HeyGen。素材裡也有覆蓋紀錄的話（＝那份講者影片是
+ * 上一支分段產、重新出片帶過來的）一起更新；使用者自己上傳的講者影片沒有覆蓋紀錄，不動。
+ * 失敗只記一行：成品已經出好了，最差就是重新出片時再補一次。
+ */
+function syncPatchedAvatar(job) {
+  const pubCov = path.join(ROOT, 'public', HEYGEN_COVERAGE_FILE);
+  try {
+    if (!fs.existsSync(pubCov)) return;
+    const now = fs.readFileSync(pubCov, 'utf-8');
+    for (const where of [['state', 'public'], ['input']]) {
+      const cov = jobPath(job.id, ...where, HEYGEN_COVERAGE_FILE);
+      if (!fs.existsSync(cov) || fs.readFileSync(cov, 'utf-8') === now) continue;
+      fs.copyFileSync(path.join(ROOT, 'public', 'heygen.mp4'), jobPath(job.id, ...where, 'heygen.mp4'));
+      fs.writeFileSync(cov, now);
+      appendLog(job, `\n✂️ 出片前補產過講者，已更新${where[0] === 'input' ? '素材' : '製作快照'}裡的講者影片\n`);
+    }
+  } catch (e) {
+    appendLog(job, `\n⚠️ 補產的講者影片沒寫回工作（重新出片時會再補一次）：${e.message}\n`);
+  }
+}
+
 async function doPrepare(job) {
   job.status = 'preparing';
   job.startedAt = nowISO();
@@ -2448,6 +2476,8 @@ async function doRender(job) {
   // 動態本來就貼進成品裡；collectMotionAssets() 留著，要恢復時在這裡叫它就好。
   // 舊工作已經存好的「素材／動態」與 job.motionClips 是歷史，不動。
   job.motionClips = [];
+
+  syncPatchedAvatar(job);
 
   job.status = 'done';
   job.archived = job.outputs.map((o) => o.archive).filter(Boolean);
@@ -3331,6 +3361,9 @@ const server = http.createServer(async (req, res) => {
       // 素材裡沒有 heygen.mp4（原本是 HeyGen 現生的）→ 從製作快照補一份進去。
       if (!fs.existsSync(jobPath(job.id, 'input', 'heygen.mp4'))) {
         fs.copyFileSync(heygenFrom, jobPath(job.id, 'input', 'heygen.mp4'));
+        // 分段產的講者影片：覆蓋紀錄跟著同一支影片走，出片前才知道哪幾段要對（素材裡那份會被上面的迴圈帶到）
+        const covFrom = path.join(path.dirname(heygenFrom), HEYGEN_COVERAGE_FILE);
+        if (fs.existsSync(covFrom)) fs.copyFileSync(covFrom, jobPath(job.id, 'input', HEYGEN_COVERAGE_FILE));
       }
       // 計畫頁的人工段落不在素材裡，轉成標注帶過去（見 carryPlanEditsAsAnnots）。
       // 壞了也不擋重新出片 —— 最差就是跟以前一樣，計畫頁的修改要重做。

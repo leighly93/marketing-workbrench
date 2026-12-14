@@ -149,6 +149,8 @@ function backupJob(projectDir, template, backupRoot = projectDir) {
     [script, 'script.txt'],
     [heygen, 'heygen.mp4'],
     [image, 'image.png'],
+    // 分段產講者（2026-12-14）：哪幾段是真的講者，跟 heygen.mp4 一起才有意義
+    [path.join(publicDir, 'heygen-coverage.json'), 'heygen-coverage.json'],
   ]) {
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(dir, name));

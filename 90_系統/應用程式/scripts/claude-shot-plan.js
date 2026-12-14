@@ -191,6 +191,16 @@ function main() {
   }
   if (!plan.segments.length && !fixedShots.length) doneWithOutlook('Claude 排配圖：Claude 判斷沒有句子適合配圖，照舊用人工標注');
 
+  // 動態段落第一步就定了，先寫出去（2026-12-14 分段產講者）：run.js 要靠它決定哪幾段不產 HeyGen，
+  // 不必等下面逐張裁卡片、框金框（每張 2～5 秒）。後面的步驟只讀 plan.motions、不改它。
+  // 先寫暫存檔再改名：run.js 是輪詢這個檔，不能讀到寫一半的內容。
+  if (plan.motions && plan.motions.length) {
+    const tmp = MOTION_OUT + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(plan.motions.map((m) => ({ startCharIdx: m.startCharIdx, endCharIdx: m.endCharIdx,
+      ...(m.kind ? { kind: m.kind } : {}), ...(m.markers ? { markers: m.markers } : {}), ...(m.count ? { count: m.count } : {}) })), null, 2) + '\n');
+    fs.renameSync(tmp, MOTION_OUT);
+  }
+
   // 人工示範（90_系統/資料/shot-memory.json 的 pagesMulti）：同一種頁面以前人怎麼裁、怎麼框，給 Claude 參考
   const memory = require('./shot-memory');
   const pagesMulti = memory.read(workspaceRoot(ROOT)).pagesMulti;
@@ -258,10 +268,6 @@ function main() {
   shots.length = 0;
   shots.push(...finalShots);
 
-  if (plan.motions && plan.motions.length) {
-    fs.writeFileSync(MOTION_OUT, JSON.stringify(plan.motions.map((m) => ({ startCharIdx: m.startCharIdx, endCharIdx: m.endCharIdx,
-      ...(m.kind ? { kind: m.kind } : {}), ...(m.markers ? { markers: m.markers } : {}), ...(m.count ? { count: m.count } : {}) })), null, 2) + '\n');
-  }
   // 補充字卡：避開最終的截圖段（已延到句尾）與動態段
   const facts = planner.parseFacts(plan.reply || '', { units, taken: shots.concat(plan.motions || []) });
   if (facts.length) fs.writeFileSync(FACTS_OUT, JSON.stringify(facts, null, 2) + '\n');

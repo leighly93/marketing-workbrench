@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # 從 HeyGen 影片自動產生字幕 JSON
 #
-# 用法：./scripts/transcribe.sh [--pad=秒數]
+# 用法：./scripts/transcribe.sh [--pad=秒數] [--input=相對於應用程式的路徑]
+#   --input=public/minimax.mp3 → 轉 MiniMax 音檔而不是 heygen.mp4（2026-12-14 分段產講者：
+#     送 HeyGen 前就要知道每個字落在幾秒）。時長同樣寫進 video-meta.json；
+#     HeyGen 回來之後 run.js 會照舊再轉一次 heygen.mp4，覆蓋掉這次的結果。
 #   --pad=0.5 → 抽出來的音檔前面墊 0.5 秒靜音再轉，時間戳由 Adapter 自動減回去。
 #     只有「字幕時間軸被判定壞掉、要重轉」時才用（見 run.js transcribeWithRetry）。
 #     為什麼有效：whisper 是分 30 秒 window 解碼的，墊靜音會讓 window 邊界落在不同位置，
@@ -17,16 +20,18 @@
 set -euo pipefail
 
 PAD_SEC=0
+INPUT_REL="public/heygen.mp4"
 for arg in "$@"; do
   case "$arg" in
     --pad=*) PAD_SEC="${arg#--pad=}" ;;
-    *) echo "❌ 不認得的參數：$arg（只吃 --pad=秒數）"; exit 1 ;;
+    --input=*) INPUT_REL="${arg#--input=}" ;;
+    *) echo "❌ 不認得的參數：$arg（只吃 --pad=秒數、--input=路徑）"; exit 1 ;;
   esac
 done
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORKSPACE_ROOT="$(cd "$ROOT/../.." && pwd)"
-INPUT="$ROOT/public/heygen.mp4"
+INPUT="$ROOT/$INPUT_REL"
 OUTRO="$ROOT/public/outro.mp4"
 TMP_DIR="$WORKSPACE_ROOT/.cache"
 TMP_AUDIO="$TMP_DIR/heygen.wav"

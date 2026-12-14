@@ -480,10 +480,13 @@ function run(cmd) {
 // 在 09-18 那支的 pad 0 反而更糟 —— 只轉出 202 字、結尾提早到 39 秒（正常 279 字／47.4 秒）。
 const SUBTITLE_PAD_LADDER = [0, 0.8, 1.5, 2.5];
 
-function transcribeWithRetry() {
+// input：要轉的檔（相對於應用程式），預設 public/heygen.mp4。
+//   分段產講者（2026-12-14）送 HeyGen 前會先轉一次 public/minimax.mp3，見 planAvatarParts()。
+function transcribeWithRetry(input) {
+  const inputArg = input ? ` --input=${input}` : "";
   for (let i = 0; i < SUBTITLE_PAD_LADDER.length; i++) {
     const pad = SUBTITLE_PAD_LADDER[i];
-    run(pad ? `npm run transcribe -- --pad=${pad}` : "npm run transcribe");
+    run(pad || input ? `npm run transcribe --${pad ? ` --pad=${pad}` : ""}${inputArg}` : "npm run transcribe");
     try {
       run("npm run correct-subtitles");
       if (i > 0) log(`✅ 墊 ${pad} 秒靜音之後時間軸正常了（第 ${i + 1} 次轉字幕）`);
@@ -903,12 +906,19 @@ function speedUpHeygen(heygenPath, whoLabel) {
     return;
   }
   log(`加速影片 ${Math.round(SPEED_FACTOR * 100)}%（保持音調）`);
+  // 分段產的講者影片（2026-12-14）：記的秒數要跟著縮，不然出片前檢查會對錯位置。
+  // 大盤小報現在是 MiniMax 直接講快、不會走到這裡；留著給哪天語速改回 1 的情況。
+  const cov = readCoverage();
   const heygenFast = resolve(PROJECT_DIR, "public/heygen_fast.mp4");
   execSync(
     `ffmpeg -y -i "${heygenPath}" -filter_complex "[0:v]setpts=PTS/${SPEED_FACTOR}[v];[0:a]atempo=${SPEED_FACTOR}[a]" -map "[v]" -map "[a]" -metadata comment="${SPED_TAG}=${SPEED_FACTOR}" "${heygenFast}"`,
     { cwd: PROJECT_DIR, stdio: "inherit" }
   );
   require("fs").renameSync(heygenFast, heygenPath);
+  if (cov) {
+    const k = (r) => ({ start: +(r.start / SPEED_FACTOR).toFixed(3), end: +(r.end / SPEED_FACTOR).toFixed(3) });
+    writeCoverage({ ...cov, audioSec: cov.audioSec / SPEED_FACTOR, parts: cov.parts.map(k), skips: (cov.skips || []).map(k) });
+  }
   speedApplied = true;
   log("加速完成，覆蓋 heygen.mp4（已蓋上記號，之後重跑不會再加速一次）");
 }
@@ -1425,6 +1435,12 @@ async function generateTextDrivenVideo(scriptText, avatarId, voiceId, title) {
 // 固定主播三條線預設走這支；投廣模板 --minimax 走的是同一組底層函式（只是沒收斂成一支）。
 // 回傳 HeyGen 的 video_url，跟 generateTextDrivenVideo() 對稱，呼叫端行為一致。
 async function generateAudioDrivenVideo(scriptText, avatarId, minimaxVoiceId, title) {
+  const audioBuffer = await synthesizeVoice(scriptText, minimaxVoiceId);
+  return heygenFromAudio(audioBuffer, avatarId, title);
+}
+
+/** MiniMax 配音，存一份 public/minimax.mp3，回傳音檔內容 */
+async function synthesizeVoice(scriptText, minimaxVoiceId) {
   // 繁→簡：MiniMax 對簡體念法比較準。釘住 language_boost 後理論上可省，但預設維持既有行為。
   const ttsText = TO_SIMP ? tradToSimpConverter(scriptText) : scriptText;
   if (TO_SIMP) {
@@ -1439,13 +1455,232 @@ async function generateAudioDrivenVideo(scriptText, avatarId, minimaxVoiceId, ti
   const minimaxAudioPath = resolve(PROJECT_DIR, "public/minimax.mp3");
   writeFileSync(minimaxAudioPath, audioBuffer);
   log(`音檔備份 → ${minimaxAudioPath}`);
+  return audioBuffer;
+}
 
+/** 整支音檔送 HeyGen 對嘴，回傳 video_url */
+async function heygenFromAudio(audioBuffer, avatarId, title) {
   const audioAssetId = await heygenUploadAudio(audioBuffer);
 
   log("⏳ 正在呼叫 HeyGen（音訊驅動對嘴），請勿重複執行此腳本...");
   log("   預計等待 3-5 分鐘，請耐心等候 ☕");
   const videoId = await createAudioDrivenVideo(audioAssetId, avatarId, title);
   return pollAudioDrivenStatus(videoId);
+}
+
+// ── 分段產講者（2026-12-14 使用者定案，只有大盤小報＋MiniMax 配音）──────────────
+// 被動態小影片整片蓋住的時間不產 HeyGen（HeyGen 按秒計費）：
+//   MiniMax 配完音 → 轉這支音檔拿到每個字的秒數 → 等 Claude 排配圖第一步寫出動態段落
+//   （public/claude-motion.json，它跟 MiniMax 同時開跑，12 月實測第一步只要 3～5 秒）
+//   → 算出要產的幾段 → 切音檔、平行送 HeyGen → 組回一支完整長度的 heygen.mp4。
+// 規則（為什麼只算動態、不算截圖卡；淡入淡出與接縫緩衝）見 scripts/avatar-coverage.js，
+// ffmpeg 的切、組、補見 scripts/heygen-segments.js。
+// 真的產過的段落記在 public/heygen-coverage.json，跟著製作快照與重新出片走。沒有這個檔＝整支都是真的講者
+// （以前的工作、手動放的影片、整支產的）。出片前 ensureAvatarCoverage() 再對一次，對不上的段落補產。
+// 任何一步準備不起來（轉字幕失敗、等不到 Claude、沒有可跳的動態）都退回整支產，跟以前一樣。
+// 退回整支產：指令加 --full-heygen，或 .env 寫 HEYGEN_FULL=1（工作台沒辦法加指令參數）。
+const coverage = require("./scripts/avatar-coverage");
+const segmentsFfmpeg = require("./scripts/heygen-segments");
+const SEGMENTED_AVATAR = TEMPLATE === "dapan"
+  && !process.argv.includes("--full-heygen") && process.env.HEYGEN_FULL !== "1";
+const COVERAGE_FILE = resolve(PROJECT_DIR, "public/heygen-coverage.json");
+const CLAUDE_MOTION_FILE = resolve(PROJECT_DIR, "public/claude-motion.json");
+/** 等 Claude 排出動態段落最多等多久，等不到就整支產 */
+const CLAUDE_MOTION_WAIT_MS = 120000;
+/**
+ * HeyGen 回來的聲音比 MiniMax 原檔小這麼多（2026-12-04／08／11 三支實測 −3.2～−3.3 dB）。
+ * 組片的聲音改用原檔，照這個值調，成品音量才跟以前整支產的一樣（版型再乘 volume 1.5）。
+ */
+const HEYGEN_AUDIO_GAIN_DB = -3.3;
+/** main() 啟動的 Claude 排配圖背景程序；分段時要等它寫出動態段落 */
+let claudePlanRun = null;
+
+const HEYGEN_MP4 = resolve(PROJECT_DIR, "public/heygen.mp4");
+const fileBytes = (p) => { try { return require("fs").statSync(p).size; } catch (_) { return -1; } };
+
+/**
+ * 讀覆蓋紀錄。記的檔案大小跟現在的 heygen.mp4 對不上＝影片被換過（手動放了一支整支的、
+ * 終端機重跑沒清乾淨），這份紀錄就不算數 → 當作整支都是真的講者，不會去補產。
+ */
+function readCoverage() {
+  let c;
+  try { c = JSON.parse(readFileSync(COVERAGE_FILE, "utf-8")); } catch (_) { return null; }
+  if (!Array.isArray(c.parts) || !c.parts.length) return null;
+  if (c.videoBytes !== fileBytes(HEYGEN_MP4)) {
+    log("ℹ️ heygen-coverage.json 記的不是現在這支 heygen.mp4（檔案大小不同），當作整支都是真的講者");
+    return null;
+  }
+  return c;
+}
+
+function writeCoverage(c) {
+  writeFileSync(COVERAGE_FILE, JSON.stringify({ ...c, videoBytes: fileBytes(HEYGEN_MP4), at: new Date().toISOString() }, null, 2) + "\n");
+}
+
+function clearCoverage() {
+  try { require("fs").unlinkSync(COVERAGE_FILE); } catch (_) {}
+}
+
+const fmtRanges = (rs) => rs.map((r) => `${r.start.toFixed(2)}～${r.end.toFixed(2)}s`).join("、");
+
+/** 等 Claude 排配圖寫出動態段落。回傳 null＝等不到；[]＝它跑完了但這支沒有動態 */
+async function waitForClaudeMotions() {
+  if (!claudePlanRun) return null;
+  let finished = false;
+  claudePlanRun.then(() => { finished = true; });
+  const read = () => {
+    try { return JSON.parse(readFileSync(CLAUDE_MOTION_FILE, "utf-8")); } catch (_) { return null; }
+  };
+  const t0 = Date.now();
+  while (Date.now() - t0 < CLAUDE_MOTION_WAIT_MS) {
+    // 要先記下「跑完了沒」再讀檔：讀完才跑完的話，檔案可能就在這兩步之間寫出來
+    const wasFinished = finished;
+    if (existsSync(CLAUDE_MOTION_FILE)) {
+      const m = read();
+      if (Array.isArray(m)) return m;
+      // 讀不懂：寫到一半（明日觀察那一筆是直接寫的），下一輪再讀
+    }
+    if (wasFinished) return existsSync(CLAUDE_MOTION_FILE) ? read() : [];
+    await sleep(300);
+  }
+  return null;
+}
+
+/** 送 HeyGen 前：要產哪幾段。回傳 null＝準備不起來，整支產 */
+async function planAvatarParts(mp3Path) {
+  try {
+    log("✂️ 分段產講者：先轉 MiniMax 音檔，拿到每個字的秒數");
+    transcribeWithRetry("public/minimax.mp3");
+  } catch (e) {
+    log(`⚠️ 分段產講者：轉 MiniMax 音檔失敗（${String(e.message).split("\n")[0]}），這支整支產`);
+    return null;
+  }
+  const motions = await waitForClaudeMotions();
+  if (motions === null) {
+    log("⚠️ 分段產講者：等不到 Claude 排出動態段落，這支整支產");
+    return null;
+  }
+  let times = [];
+  try {
+    times = JSON.parse(readFileSync(resolve(PROJECT_DIR, "src/subtitles.json"), "utf-8"))._scriptCharTimes || [];
+  } catch (_) {}
+  const audioEnd = segmentsFfmpeg.probeDuration(mp3Path);
+  return { ...coverage.planParts({ motions, times, audioEnd }), audioEnd };
+}
+
+/**
+ * 每一段：切音檔 → 上傳 → 建立 → 輪詢 → 下載，全部平行。
+ * 回傳 [{ start, end, file, delay }]，delay＝HeyGen 回來的聲音晚了幾秒（見 measureDelay）。
+ */
+async function generateAvatarParts(audioSrc, parts, avatarId, title) {
+  const fsx = require("fs");
+  const dir = resolve(WORKSPACE_ROOT, ".cache", "heygen-parts");
+  fsx.rmSync(dir, { recursive: true, force: true });
+  fsx.mkdirSync(dir, { recursive: true });
+  log(`⏳ 平行送 HeyGen ${parts.length} 段（音訊驅動對嘴），請勿重複執行此腳本...`);
+  return Promise.all(parts.map(async (p, i) => {
+    const tag = `第 ${i + 1}/${parts.length} 段（${p.start.toFixed(2)}～${p.end.toFixed(2)}s）`;
+    const mp3 = resolve(dir, `part-${i + 1}.mp3`);
+    segmentsFfmpeg.cutAudio(audioSrc, p.start, p.end, mp3);
+    const assetId = await heygenUploadAudio(readFileSync(mp3));
+    const videoId = await createAudioDrivenVideo(assetId, avatarId, `${title}-part${i + 1}`);
+    log(`  ${tag} video_id = ${videoId}`);
+    const url = await pollAudioDrivenStatus(videoId);
+    const file = resolve(dir, `part-${i + 1}.mp4`);
+    await downloadVideo(url, file);
+    const delay = segmentsFfmpeg.measureDelay(file, mp3);
+    log(`  ${tag} 完成，聲音延遲 ${(delay * 1000).toFixed(0)} 毫秒`);
+    return { ...p, file, delay };
+  }));
+}
+
+/** 幾段的延遲取中位數當整條聲音的延遲；差超過一格就提醒（嘴型會差一點，但不擋出片） */
+function commonDelay(files) {
+  const ds = files.map((f) => f.delay).sort((a, b) => a - b);
+  const d = ds[Math.floor(ds.length / 2)];
+  for (const f of files) {
+    if (Math.abs(f.delay - d) > 1 / segmentsFfmpeg.FPS)
+      log(`⚠️ ${f.start.toFixed(2)}～${f.end.toFixed(2)}s 那段聲音延遲 ${(f.delay * 1000).toFixed(0)} 毫秒，`
+        + `跟其他段（${(d * 1000).toFixed(0)} 毫秒）差超過一格，嘴型可能差一點`);
+  }
+  return d;
+}
+
+/** 大盤小報講者：能分段就分段，不能就整支產（跟以前一樣） */
+async function generateDapanAvatar(scriptText, avatarId, minimaxVoiceId, title, heygenPath) {
+  const audioBuffer = await synthesizeVoice(scriptText, minimaxVoiceId);
+  const mp3 = resolve(PROJECT_DIR, "public/minimax.mp3");
+  const plan = SEGMENTED_AVATAR ? await planAvatarParts(mp3) : null;
+  if (!plan || !plan.skips.length) {
+    if (plan) log("✂️ 分段產講者：這支沒有夠長的動態可以跳過，整支產");
+    clearCoverage();
+    await downloadVideo(await heygenFromAudio(audioBuffer, avatarId, title), heygenPath);
+    stampSpedByMinimax(heygenPath);
+    return;
+  }
+  const made = plan.parts.reduce((n, p) => n + p.end - p.start, 0);
+  log(`✂️ 分段產講者：產 ${plan.parts.length} 段共 ${made.toFixed(1)} 秒（全長 ${plan.audioEnd.toFixed(1)} 秒，`
+    + `動態整片蓋住的 ${plan.skippedSec.toFixed(1)} 秒不產）\n   要產：${fmtRanges(plan.parts)}\n   跳過：${fmtRanges(plan.skips)}`);
+  const files = await generateAvatarParts(mp3, plan.parts, avatarId, title);
+  const delay = commonDelay(files);
+  log("組回一支完整長度的 heygen.mp4（聲音整條用 MiniMax 原檔）");
+  segmentsFfmpeg.assemble({
+    audio: mp3, duration: plan.audioEnd, parts: files, out: heygenPath,
+    audioDelaySec: delay, gainDb: HEYGEN_AUDIO_GAIN_DB,
+    // MiniMax 已直接講快 → 跟整支產一樣蓋上記號，main() 不會再加速
+    ...(MINIMAX_TTS_SPEED !== 1 ? { comment: `${SPED_TAG}=minimax${MINIMAX_TTS_SPEED}` } : {}),
+  });
+  writeCoverage({ by: "segmented", audioSec: plan.audioEnd, audioDelaySec: delay, parts: plan.parts, skips: plan.skips });
+  log(`✅ 講者影片組好了，有真的講者的段落記在 ${COVERAGE_FILE}`);
+}
+
+/**
+ * 出片前檢查（只有分段產過的影片才有事）：現在的動態（計畫頁可能改過、跟配圖重疊的會被拿掉）
+ * 蓋不到的時間，是不是都有真的講者。對不上的段落：
+ *   fix=false（準備階段，人還會在計畫頁改）→ 只提醒，出片時才補
+ *   fix=true （真的要出片）→ 補產，蓋回 heygen.mp4
+ */
+async function ensureAvatarCoverage({ fix }) {
+  if (TEMPLATE !== "dapan") return;
+  const cov = readCoverage();
+  if (!cov) return;
+  const heygenPath = resolve(PROJECT_DIR, "public/heygen.mp4");
+  const readJson = (rel, fallback) => {
+    try { return JSON.parse(readFileSync(resolve(PROJECT_DIR, rel), "utf-8")); } catch (_) { return fallback; }
+  };
+  const motions = readJson("src/MotionClip/motion.generated.json", []);
+  const times = readJson("src/subtitles.json", {})._scriptCharTimes || [];
+  // 片長直接量檔案：製作快照不含 src/video-meta.json，--render-only 時那份可能是別支工作留下的
+  const audioEnd = segmentsFfmpeg.probeDuration(heygenPath);
+  const need = coverage.planParts({ motions, times, audioEnd, toEndBy: "flag" }).parts;
+  const missing = coverage.missingParts(need, cov.parts);
+  if (!missing.length) {
+    log("✅ 講者畫面對過了：動態蓋不到的時間都有真的講者");
+    return;
+  }
+  const sec = missing.reduce((n, p) => n + p.end - p.start, 0);
+  if (!fix) {
+    log(`⚠️ 動態跟產講者時不一樣，${fmtRanges(missing)} 沒有真的講者（共 ${sec.toFixed(1)} 秒）。出片時會補產這幾段`);
+    return;
+  }
+  if (!HEYGEN_API_KEY) throw new Error(`${fmtRanges(missing)} 沒有真的講者，要補產但缺少 HEYGEN_API_KEY`);
+  log(`✂️ 動態跟產講者時不一樣（計畫頁改過，或動態跟配圖重疊被拿掉），補產 ${missing.length} 段共 ${sec.toFixed(1)} 秒：${fmtRanges(missing)}`);
+  // 補產的音檔從 MiniMax 原檔切（跟當初分段時同一條基準，嘴型才對得上）；沒有就從 heygen.mp4 切
+  const mp3 = resolve(PROJECT_DIR, "public/minimax.mp3");
+  const files = await generateAvatarParts(existsSync(mp3) ? mp3 : heygenPath, missing, DAPAN_AVATAR.id, "marketing-auto-dapan-fix");
+  const tmp = resolve(PROJECT_DIR, "public/heygen_splice.mp4");
+  for (const f of files) {
+    segmentsFfmpeg.splice({ base: heygenPath, part: f.file, start: f.start, end: f.end, out: tmp });
+    require("fs").renameSync(tmp, heygenPath);
+  }
+  const parts = [...cov.parts, ...missing].sort((a, b) => a.start - b.start).reduce((acc, r) => {
+    const last = acc[acc.length - 1];
+    if (last && r.start <= last.end) last.end = Math.max(last.end, r.end);
+    else acc.push({ ...r });
+    return acc;
+  }, []);
+  writeCoverage({ ...cov, parts });
+  log("✅ 補產完成，已蓋回 heygen.mp4");
 }
 
 // v2 的輪詢（音訊驅動 path 與 --heygen-v2 共用，維持原樣不動）
@@ -1629,6 +1864,8 @@ async function main() {
   // 不重跑 HeyGen／加速／轉字幕／OCR —— 那些的產物都還在 public/ 與 src/*.generated.json。
   if (RENDER_ONLY) {
     log("▶️  --render-only：沿用現有 public/ 與配圖計畫，直接 render");
+    // 分段產的講者影片：計畫頁改過的動態蓋不到的地方要有真的講者，缺的這裡補產
+    await ensureAvatarCoverage({ fix: true });
     renderTemplate();
     return;
   }
@@ -1689,12 +1926,17 @@ async function main() {
   const imageAnalysis = startImageAnalysis();
   // Claude 排配圖（2026-11-12，只有大盤小報）：要 OCR 結果，所以接在截圖分析後面，一樣跟 HeyGen 平行跑。
   // 失敗或沒排出東西就不留 public/claude-annotations.json，prepareShots() 照舊吃人工標注。
+  // 分段產講者會輪詢 public/claude-motion.json：上一支留下的要先刪，不然 Claude 還沒開跑就被讀走
+  // （排配圖自己開頭也會刪，但它要等 OCR 跑完才開始，輪詢可能比它早）。
+  if (TEMPLATE === "dapan") { try { require("fs").unlinkSync(CLAUDE_MOTION_FILE); } catch (_) {} }
   const claudePlan = TEMPLATE === "dapan"
     ? (async () => {
         if (imageAnalysis) await imageAnalysis;
         return runBackground("node scripts/claude-shot-plan.js", "Claude 排配圖");
       })()
     : null;
+
+  claudePlanRun = claudePlan;
 
   // Claude 拆標題（2026-11-12，只有大盤小報）：建立工作只填一行標題，這裡切成白、黃兩行。不需要任何前置，一開始就跑。
   const claudeTitle = TEMPLATE === "dapan" ? runBackground("node scripts/claude-title.js", "Claude 拆標題") : null;
@@ -1754,6 +1996,8 @@ async function main() {
   }
   prepareShots();
   renderMotionClips();
+  // 分段產的講者影片：準備階段只提醒（人還會在計畫頁改動態），一路跑到底就直接補產
+  await ensureAvatarCoverage({ fix: !STOP_BEFORE_RENDER });
 
   if (STOP_BEFORE_RENDER) {
     log("⏸  已指定 --stop-before-render：配圖計畫算好了，這裡停下不 render。");
@@ -1910,18 +2154,19 @@ async function generateHeygenVideo(heygenPath) {
 
     log(`固定 avatar（大盤小報）：${DAPAN_AVATAR.id}`);
 
-    let videoUrl;
     if (FIXED_ANCHOR_USE_MINIMAX) {
       log(`配音來源：MiniMax voice ${MINIMAX_FIXED_ANCHOR_VOICES.dapan}`);
-      videoUrl = await generateAudioDrivenVideo(cleanedScript, DAPAN_AVATAR.id, MINIMAX_FIXED_ANCHOR_VOICES.dapan, "marketing-auto-dapan");
+      // 能分段就只產動態蓋不到的時間（2026-12-14，見 generateDapanAvatar）。
+      // MiniMax 已直接講快 → 裡面會蓋記號，main() 的統一加速會認得、略過
+      await generateDapanAvatar(cleanedScript, DAPAN_AVATAR.id, MINIMAX_FIXED_ANCHOR_VOICES.dapan, "marketing-auto-dapan", heygenPath);
     } else {
+      // HeyGen 內建語音（文字驅動）沒有先拿到音檔，沒辦法分段 → 整支產，仍照 SPEED_FACTOR 事後加速
+      clearCoverage();
       log("⏳ 正在呼叫 HeyGen（文字驅動），請勿重複執行此腳本...");
       log("   預計等待 3-5 分鐘，請耐心等候 ☕");
-      videoUrl = await generateTextDrivenVideo(cleanedScript, DAPAN_AVATAR.id, DAPAN_HEYGEN_VOICE_ID, "marketing-auto-dapan");
+      const videoUrl = await generateTextDrivenVideo(cleanedScript, DAPAN_AVATAR.id, DAPAN_HEYGEN_VOICE_ID, "marketing-auto-dapan");
+      await downloadVideo(videoUrl, heygenPath);
     }
-    await downloadVideo(videoUrl, heygenPath);
-    // MiniMax 已直接講快 → 蓋記號，main() 的統一加速會認得、略過（HeyGen 內建語音那條仍照 SPEED_FACTOR 事後加速）
-    if (FIXED_ANCHOR_USE_MINIMAX) stampSpedByMinimax(heygenPath);
   } else if (TEMPLATE === "midday") {
     // ── 盤中焦點單人 path：跟大盤小報同一套（預設 MiniMax 配音 + HeyGen 音訊驅動對嘴）──
     //    avatar 與聲音都是自己的（MiniMax、HeyGen 兩邊的聲音 2026-09-11 起都不再沿用大盤小報那一支）。
