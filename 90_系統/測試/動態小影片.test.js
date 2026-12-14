@@ -1067,6 +1067,9 @@ function 待出片工作(root, id = '20260921-112923-ssai') {
     skipGenerate: true, pendingEdits: [],
   });
   寫檔(path.join(root, '工作紀錄', id, '_製作資料', '快照', 'public', 'heygen.mp4'), '講者影片');
+  // 2026-12-14 起的快照都有 video-meta；沒有的話會走舊快照重建（要 ffprobe），那條另有測試
+  寫檔(path.join(root, '工作紀錄', id, '_製作資料', '快照', 'src', 'video-meta.json'),
+    { heygenDurationSec: 60, outroDurationSec: 0, headerDate: '0921', titleText: '合成標題' });
   return id;
 }
 
