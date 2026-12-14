@@ -225,8 +225,11 @@ const TEMPLATES = {
 // 但留著可以少複製一次；字型更是絕對不能刪）。跟 analyze-app-images.js 同一條規則。
 const TEMPLATE_ASSET = /^(dapan|focusstock|institution|midday|usstock)-|^(frame|logo)\.png$|^NotoSans|^outro\.mp4$|^\./i;
 
-// 快照要保存哪些檔案：public/ 整包 ＋ src/ 底下的產出物。
+// 快照要保存哪些檔案：public/ 整包 ＋ src/ 底下的產出物（*.generated.json、字幕、video-meta.json）。
 // 這些是「上一段跑完的成果」，後半段 render 完全靠它們。
+// ⚠️ video-meta.json（2026-12-14 補上）：片長、開場卡標題、日期牌、補充字卡都在裡面，
+//    run.js --render-only 不會重產它。以前沒收進快照 —— A 停在配圖計畫頁、B 接著準備，
+//    A 確認出片時用的是 B 的片長與標題。舊快照沒有這個檔，退路見 restoreVideoMeta。
 // base：拍快照時掃工作區（ROOT），還原時要掃**快照本身** —— 2026-10-01 踩過：
 //   還原時掃 ROOT 的話，clearWorkspaceInputs 剛刪掉的動態指紋檔就不在清單裡，
 //   快照裡有也不還原，--if-changed 永遠判成「有變」，確認後動態一定重做、字卡被重寫。
@@ -237,7 +240,8 @@ function snapshotTargets(base = ROOT) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const r = rel ? rel + '/' + e.name : e.name;
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
-      else if (/\.generated\.json$/.test(e.name) || /^subtitles(\.original)?\.json$/.test(e.name))
+      else if (/\.generated\.json$/.test(e.name) || /^subtitles(\.original)?\.json$/.test(e.name)
+        || 'src/' + r === VIDEO_META_FILE)
         list.push('src/' + r);
     }
   };
@@ -387,6 +391,9 @@ const LOCK = path.join(WORKSPACE_ROOT, '.run.lock');
 const EMPHASIS_FILE = 'src/emphasis.generated.json';
 const MOTION_FILE = 'src/MotionClip/motion.generated.json';
 const MOTION_SIG_FILE = 'src/MotionClip/motion-sig.generated.json';
+/** 片長／標題／日期／補充字卡。transcribe.sh 整份重寫，parse-*-script.js 補欄位（2026-12-14 起進快照）。 */
+const VIDEO_META_FILE = 'src/video-meta.json';
+const VIDEO_META_PLACEHOLDER = { heygenDurationSec: 1, outroDurationSec: 0, headerDate: '', titleText: '', _cleared: true };
 /**
  * 動態小影片存進工作的哪裡（2026-09-21）。
  *
@@ -428,6 +435,14 @@ function clearWorkspaceInputs() {
   //       檔案不在的話 Remotion 連 bundle 都過不了，render-motion 一開跑就炸。
   try { fs.writeFileSync(path.join(ROOT, MOTION_FILE), '[]\n'); } catch (_) {}
   rmrf(path.join(ROOT, MOTION_SIG_FILE));   // 指紋檔沒有人 import，刪掉即可
+  // ⚠️ video-meta 同理（2026-12-14）：清成佔位，不刪 —— timeline.ts 與各 composition 靜態 import 它。
+  //    佔位要跟 環境/init.js 的空結構同形（不能是 {}）：tsc 照 JSON 內容推型別，
+  //    {} 會讓 videoMeta.heygenDurationSec 型別錯誤、npm run verify 跟著失敗。
+  //    準備階段 transcribe.sh 會整份重寫；出片前由快照還原（舊快照走 restoreVideoMeta 重建，重建不了就不出片），
+  //    所以佔位的 1 秒不會進成品。不清的話，還原舊快照時會靜靜沿用上一支的片長、標題與日期。
+  try {
+    fs.writeFileSync(path.join(ROOT, VIDEO_META_FILE), JSON.stringify(VIDEO_META_PLACEHOLDER, null, 2) + '\n');
+  } catch (_) {}
   const pub = path.join(ROOT, 'public');
   if (!fs.existsSync(pub)) return;
   for (const n of fs.readdirSync(pub)) {
@@ -472,6 +487,62 @@ function restoreWorkspace(job) {
     const from = path.join(src, rel);
     if (fs.existsSync(from)) copyRecursive(from, path.join(ROOT, rel));
   }
+}
+
+/**
+ * 舊快照（2026-12-14 以前拍的）沒有 video-meta.json 時的退路。doRender 在 restoreWorkspace 之後呼叫。
+ *
+ * 只用這支工作自己的東西重建，跟準備階段當時寫進去的一樣：
+ *   heygenDurationSec／outroDurationSec ← ffprobe 量還原回來的 public/heygen.mp4、outro.mp4（同 transcribe.sh，取到 0.01 秒）
+ *   headerDate ← 準備完成時間（preparedAt）的台北日期 MMDD（parse 腳本用的是當下的台北日期）
+ *   titleText  ← public/script.txt 倒數第二段；大盤小報稿件標題一行、claude-title.txt 字一樣時用拆好的兩行
+ *   factCards  ← 大盤小報才有：public/claude-facts.json，沒有就 []
+ * 這幾條是**照當時的 parse 規則凍結**的 —— 只服務舊快照，parse 腳本之後改規則不用跟著改。
+ * 量不到片長就不出片：片長錯了整支時間軸都錯，寧可請人按「重新出片」（不會重新呼叫 HeyGen）。
+ */
+function restoreVideoMeta(job) {
+  if (fs.existsSync(jobPath(job.id, 'state', VIDEO_META_FILE))) return;
+  const pub = path.join(ROOT, 'public');
+  const probe = (file) => {
+    const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file],
+      { encoding: 'utf-8', timeout: 60_000 });
+    const sec = Number(String(out).trim());
+    if (!Number.isFinite(sec) || sec <= 0) throw new Error(`ffprobe 讀不到 ${path.basename(file)} 的長度`);
+    return Number(sec.toFixed(2));
+  };
+  const meta = {};
+  try {
+    meta.heygenDurationSec = probe(path.join(pub, 'heygen.mp4'));
+  } catch (e) {
+    throw new Error('這支工作的製作快照是舊版，沒有片長／標題／日期（video-meta.json），'
+      + `也量不到講者影片長度（${e.message}）。按「重新出片」重跑一次準備階段即可，不會重新呼叫 HeyGen。`);
+  }
+  const outro = path.join(pub, 'outro.mp4');
+  meta.outroDurationSec = fs.existsSync(outro) ? probe(outro) : 0;
+  // 台灣沒有日光節約，固定 UTC+8
+  const at = new Date(new Date(job.preparedAt || job.startedAt || job.createdAt).getTime() + 8 * 3600_000);
+  meta.headerDate = String(at.getUTCMonth() + 1).padStart(2, '0') + String(at.getUTCDate()).padStart(2, '0');
+  let raw = '';
+  try { raw = fs.readFileSync(path.join(pub, 'script.txt'), 'utf-8'); } catch (_) {}
+  const parts = raw.split('===');
+  let title = parts.length >= 3 ? parts[parts.length - 2].trim() : '';
+  if (job.template === 'dapan') {
+    try {
+      const split = fs.readFileSync(path.join(pub, 'claude-title.txt'), 'utf-8').trim();
+      const squash = (x) => x.replace(/\s+/g, '');
+      if (split && !title.includes('\n') && squash(split) === squash(title)) title = split;
+    } catch (_) {}
+    let facts = [];
+    try {
+      const f = JSON.parse(fs.readFileSync(path.join(pub, 'claude-facts.json'), 'utf-8'));
+      if (Array.isArray(f)) facts = f;
+    } catch (_) {}
+    meta.factCards = facts;
+  }
+  if (title) meta.titleText = title;
+  fs.writeFileSync(path.join(ROOT, VIDEO_META_FILE), JSON.stringify(meta, null, 2));
+  appendLog(job, `\n🧩 舊版製作快照沒有 video-meta.json，用這支自己的講者影片、稿件與準備日期重建：`
+    + `片長 ${meta.heygenDurationSec} 秒、日期 ${meta.headerDate}、標題「${(meta.titleText || '').replace(/\n/g, ' / ')}」\n`);
 }
 
 // ── 交付規格（客戶／平台會逐項驗的 12 項）─────────────
@@ -2368,6 +2439,7 @@ async function doRender(job) {
   saveJob(job);
 
   restoreWorkspace(job);
+  restoreVideoMeta(job);   // 舊快照沒有 video-meta.json 才會動作；新快照已經由上一行還原
   // ⚠️ 要在 restoreWorkspace 之後（ROOT 才是 render 讀的那一份），跟 applyPlanEdits 同一時機。
   //    來源是工作自己的 input/emphasis.json，不分是在標注頁、計畫頁還是排隊階段標的
   //    ——「直接出片」那條路不經過計畫頁，以前就是在這裡整個漏掉。
