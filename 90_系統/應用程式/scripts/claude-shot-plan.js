@@ -182,6 +182,7 @@ function main() {
   if (planLessons.length) console.log(`（附上 ${planLessons.length} 筆以前排錯的紀錄給 Claude 參考）`);
   const plan = engine.planAssignments({ units, images, note: NOTE, outlook, lessons: planLessons });
   if (plan.status !== 'planned') doneWithOutlook(`Claude 排配圖：第一步失敗（${plan.error || plan.status}），照舊用人工標注`);
+  if (plan.retried) console.log('（第一步第一次的回覆格式壞掉、解析不了，已自動重問一次）');
   for (const d of plan.dropped || []) console.log(`（${d.src} 原本配在字 ${d.startCharIdx}–${d.endCharIdx}，落在結尾明日觀察動畫裡，拿掉）`);
   // 人工鎖住的段落與「不放截圖」的句子：Claude 排的讓開
   for (const r of [...fixedShots, ...FIXED.noShot]) {

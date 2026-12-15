@@ -136,6 +136,18 @@ const content = JSON.parse(input.trim().split('\\n')[0]).message.content;
 const text = content.find((c) => c.type === 'text').text;
 const unit = (text.match(/U(\\d+)：聯發科/) || [])[1];
 const stepIds = [...text.matchAll(/^(U\\d+)：/gm)].map((m) => m[1]);
+// FAKE_BROKEN：第一步回壞掉的 JSON（2026-12-15 75jx 的實際回覆形狀）；'once' 只壞第一次、'always' 每次都壞
+const broken = process.env.FAKE_BROKEN;
+const countFile = ${JSON.stringify(path.join(dir, 'step1.count'))};
+if (broken && text.includes('子句')) {
+  const n = (fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) : 0) + 1;
+  fs.writeFileSync(countFile, String(n));
+  if (broken === 'always' || n === 1) {
+    console.log(JSON.stringify({ type: 'result', is_error: false,
+      result: '{"segments":[],"motions":[{"from":"U0","to":":U0".replace(":","")," why":"重點"}]}' }));
+    process.exit(0);
+  }
+}
 const reply = text.includes('子句') ? JSON.stringify({
     segments: unit ? [{ image: 'shot1.png', from: 'U' + unit, to: 'U' + unit, title: '聯發科' }] : [],
     motions: [{ from: 'U0', to: 'U0', why: '開頭' }],
@@ -180,6 +192,24 @@ test('排不出東西就不留檔：上一支留下的計畫與動態一定先�
   assert.match(r.stdout, /沒有句子適合配圖/);
   assert.equal(r.data, null);
   assert.equal(fs.existsSync(path.join(ws.pub, 'claude-motion.json')), false);
+});
+
+test('第一步回覆解析不了 → 自動重問一次；重問那次的 prompt 有說明上次壞掉（2026-12-15 75jx）', (t) => {
+  const ws = workspace(t);
+  const r = plan(ws, { FAKE_BROKEN: 'once' });
+  assert.match(r.stdout, /已自動重問一次/);
+  assert.match(r.stdout, /Claude 排配圖：1 張卡片/);
+  assert.equal(fs.readFileSync(path.join(ws.dir, 'step1.count'), 'utf8'), '2');
+  assert.match(fs.readFileSync(path.join(ws.dir, 'calls.log'), 'utf8'), /上一次的回覆不是合法的 JSON/);
+  assert.equal(r.data.shots.length, 1);
+});
+
+test('第一步兩次都解析不了才算失敗，只重問一次', (t) => {
+  const ws = workspace(t);
+  const r = plan(ws, { FAKE_BROKEN: 'always' });
+  assert.match(r.stdout, /第一步失敗（回覆兩次都不是預期的 JSON/);
+  assert.equal(fs.readFileSync(path.join(ws.dir, 'step1.count'), 'utf8'), '2');
+  assert.equal(r.data, null);
 });
 
 test('關掉開關不呼叫 claude', (t) => {

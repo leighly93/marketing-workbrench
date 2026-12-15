@@ -164,15 +164,28 @@ function planAssignments({ units, images, note = '', outlook = null, lessons = [
     return { file: im.file, label: `${im.file}${zh ? `（${zh}）` : ''}`, ocr: planner.ocrSummary(im.words), hint: im.hint || null };
   });
   const prompt = planner.buildPrompt({ units, images: listed, note, outlook, lessons });
-  const r = runClaude({
-    prompt,
+  const ask = (text) => runClaude({
+    prompt: text,
     system: planner.SYSTEM_PROMPT,
     images: images.map((im) => ({ path: im.path, width: im.width, height: im.height })),
     timeoutMs: 240000,
   });
+  const files = images.map((im) => im.file);
+  let r = ask(prompt);
   if (!r.ok) return { status: 'failed', error: r.error };
-  const parsed = planner.parseReply(r.text, { units, files: images.map((im) => im.file) });
-  if (!parsed) return { status: 'failed', error: `回覆不是預期的 JSON：${r.text.slice(0, 200)}` };
+  let parsed = planner.parseReply(r.text, { units, files });
+  // 回覆解析不了就重問一次（2026-12-15 75jx：JSON 中間夾了一段程式碼 `"to":":U17".replace(":","")`，
+  // 整份解析失敗、整支不出片；使用者：「要，自動重問」）。第二次還不行才算失敗。
+  // 只重問「格式壞掉」：CLI 失敗（逾時、用量上限）照舊直接失敗，重問多半也一樣。
+  let retried = false;
+  if (!parsed) {
+    const first = r.text;
+    retried = true;
+    r = ask(`${prompt}\n\n（上一次的回覆不是合法的 JSON，整份無法解析。這次只輸出一個合法的 JSON 物件，不要夾任何程式碼或說明。）`);
+    if (!r.ok) return { status: 'failed', error: `回覆不是預期的 JSON，重問一次也失敗（${r.error}）：${first.slice(0, 200)}` };
+    parsed = planner.parseReply(r.text, { units, files });
+    if (!parsed) return { status: 'failed', error: `回覆兩次都不是預期的 JSON：${r.text.slice(0, 200)}` };
+  }
   // 檔名提示一定照做；明日觀察的範圍一定讓開（2026-11-16）。兩個都是程式定的，Claude 回什麼都一樣
   const hints = images.filter((im) => im.hint).map((im) => ({ file: im.file, ...im.hint }));
   const withHints = planner.applyHints(parsed, hints, units);
@@ -184,7 +197,7 @@ function planAssignments({ units, images, note = '', outlook = null, lessons = [
     return { status: 'failed', error: `Claude 排了 ${raw.length} 段，但圖名或子句編號都對不上：${JSON.stringify(raw[0]).slice(0, 160)}` };
   }
   // reply 留給呼叫端：補充字卡要等截圖段延長到句尾之後才知道哪裡空著（claude-shot-plan.js 的 parseFacts）
-  return { status: 'planned', segments, dropped, motions: planner.parseMotions(r.text, { units, segments, outlook }), reply: r.text };
+  return { status: 'planned', segments, dropped, motions: planner.parseMotions(r.text, { units, segments, outlook }), reply: r.text, retried };
 }
 
 module.exports = { pick, pickCard, planAssignments, enabled, ENGINE };
