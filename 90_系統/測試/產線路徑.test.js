@@ -76,7 +76,7 @@ test('固定素材從 workspace/共用素材 複製到 app/public，保留內容
 // parse-script.js 留著 —— 它寫的 overlays／textcards.generated.json 仍被共用的 timeline.ts 靜態 import。
 test('四種稿件解析沿用原 marker 契約，生成檔只寫 app/src', (t) => {
   const parsers = ['parse-dapan-script.js', 'parse-midday-script.js', 'parse-usstock-script.js', 'parse-script.js'];
-  const { root, app, run } = fixture(t, [...parsers, 'script-utils.js']);
+  const { root, app, run } = fixture(t, [...parsers, 'script-utils.js', 'title-splitter.js']);
   write(path.join(app, 'public', 'script.txt'), script);
   for (const name of parsers) run(name);
   const shots = JSON.parse(fs.readFileSync(path.join(app, 'src', 'DapanXiaobao', 'dapan-shots.generated.json'), 'utf8'));

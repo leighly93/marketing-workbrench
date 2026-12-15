@@ -28,7 +28,7 @@ import videoMeta from '../video-meta.json';
 import { SerifSubtitles } from './SerifSubtitles';
 import { AppCardShots } from './AppCardShots';
 import { FactCards, type FactCard } from './FactCards';
-import { splitTitle, fitTitleSize, wrapTitleLines } from './title-layout';
+import { layoutTitle, TITLE_LINE_HEIGHT } from './title-layout';
 
 /**
  * 大盤小報「橫式版型」composition（16:9，1920×1080）。
@@ -319,11 +319,16 @@ const LandscapeDateBadge: React.FC = () => {
 
 // 標題卡：讀 video-meta.json.titleText，常駐在右側面板 header 下方的空白區。
 // 第一句白色、其餘黃色（沿用直式的配色與黑描邊海報字風格）。
-// 分句與字級見 title-layout.ts（2026-11-12）：只有一行就在標點拆兩句；一句太長（會縮到 58px 以下）在畫面上折兩行、顏色不變；最長那行決定整組字級。
+// 排行與字級見 title-layout.ts：2026-12-15 起每一行由 Claude 排（video-meta.json.titleLines，使用者選「A＋B1」），
+// 整組同一個字級、填滿面板（寧可多一行也不縮小，短標題放大到 TITLE_MAX_SIZE）；沒有 titleLines 走後備排法。
+// 以前（2026-11-12）的基準是 74px（使用者「標題字太小了！放大再放大但不要太超過」），一行放得下約 8.8 個字，
+// title-layout.ts 的 TITLE_LINE_EM 就是照 74px 算的。
 const TITLE_COLORS = ['#ffffff', '#FFE600'];
-const TITLE_BASE_SIZE = 74; // 2026-08-10 58 → 68；2026-11-12 使用者「標題字太小了！放大再放大但不要太超過」→ 74
-/** 一句塞一行會縮到這個字級以下 → 那句在畫面上折成兩行（wrapTitleLines） */
-const TITLE_MIN_SIZE = 58;
+/** 短標題最大放到這裡（2026-12-15 比較圖 B1：74 → 90） */
+const TITLE_MAX_SIZE = 90;
+const TITLE_TOP = 470;
+/** 標題往下最多佔到 470 + 340 = 810，再下面是面板底部的波浪與台灣圖；四行時約 65px */
+const TITLE_MAX_HEIGHT = 340;
 const TITLE_LEFT = PANEL_LEFT_X + 12;
 const TITLE_RIGHT = 24;
 
@@ -331,8 +336,9 @@ const LandscapeTitleCard: React.FC = () => {
   const title = (videoMeta as any).titleText ?? '';
   if (!title) return null;
   const maxW = LANDSCAPE_WIDTH - TITLE_LEFT - TITLE_RIGHT;
-  const rows = wrapTitleLines(splitTitle(title), maxW / (TITLE_MIN_SIZE * 1.08));
-  const fontSize = fitTitleSize(rows.map((r) => r.text), maxW, TITLE_BASE_SIZE);
+  const { rows, fontSize } = layoutTitle(title, (videoMeta as any).titleLines, {
+    maxWidthPx: maxW, maxHeightPx: TITLE_MAX_HEIGHT, maxSize: TITLE_MAX_SIZE,
+  });
   return (
     <AbsoluteFill style={{ pointerEvents: 'none' }}>
       <div
@@ -340,7 +346,7 @@ const LandscapeTitleCard: React.FC = () => {
           position: 'absolute',
           left: TITLE_LEFT,
           right: TITLE_RIGHT,
-          top: 470,
+          top: TITLE_TOP,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -358,7 +364,7 @@ const LandscapeTitleCard: React.FC = () => {
               fontStyle: 'italic',
               whiteSpace: 'nowrap',
               color: row.group === 0 ? TITLE_COLORS[0] : TITLE_COLORS[1],
-              lineHeight: 1.3,
+              lineHeight: TITLE_LINE_HEIGHT,
               textAlign: 'center',
               WebkitTextStroke: '3px #000000',
               paintOrder: 'stroke fill',

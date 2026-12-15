@@ -125,16 +125,22 @@ meta.headerDate = headerDate;
 // 比較不容易因為使用者手滑多打一個 === 就整個抓錯。
 const scriptParts = scriptRaw.split('===');
 let titleText = scriptParts.length >= 3 ? scriptParts[scriptParts.length - 2].trim() : '';
-// 2026-11-12 起建立工作的標題只填一行，由 Claude 拆成白、黃兩行（scripts/claude-title.js 寫 public/claude-title.txt）。
-// 只在稿件標題本來就一行、而且拆出來的字跟原標題一字不差時才用（舊工作的兩行標題照原樣）。
-try {
-  const split = fs.readFileSync(path.join(ROOT, 'public', 'claude-title.txt'), 'utf-8').trim();
-  const squash = (x) => x.replace(/\s+/g, '');
-  if (split && !titleText.includes('\n') && squash(split) === squash(titleText)) {
-    titleText = split;
-    console.log('🤖 標題用 Claude 拆的兩行');
+// 2026-11-12 起建立工作的標題只填一行，由 Claude 分成白、黃兩段；2026-12-15 起連畫面上每一行怎麼折也由 Claude 排
+// （scripts/claude-title.js 寫 public/claude-title.json，規則見 title-splitter.js）。
+// 只在是這支的標題、而且字跟原標題一字不差時才用：稿件一行 → titleText 換成白黃兩段；使用者自己打兩行 → 照原樣。
+// titleLines 每一支都要重寫（沒有就刪掉），不然會帶到上一支的排行。
+{
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'claude-title.json'), 'utf-8')); } catch (_) {}
+  const applied = require('./title-splitter').applySaved(titleText, saved);
+  titleText = applied.titleText;
+  if (applied.titleLines) {
+    meta.titleLines = applied.titleLines;
+    console.log(`🤖 標題用 Claude 排的 ${applied.titleLines.length} 行：${applied.titleLines.map((l) => l.text).join(' ／ ')}`);
+  } else {
+    delete meta.titleLines;
   }
-} catch (_) {}
+}
 if (titleText) {
   meta.titleText = titleText;
   console.log(`✅ 標題已寫入 video-meta.json.titleText：${titleText.replace(/\n/g, ' / ')}`);

@@ -1938,8 +1938,9 @@ async function main() {
 
   claudePlanRun = claudePlan;
 
-  // Claude 拆標題（2026-11-12，只有大盤小報）：建立工作只填一行標題，這裡切成白、黃兩行。不需要任何前置，一開始就跑。
-  const claudeTitle = TEMPLATE === "dapan" ? runBackground("node scripts/claude-title.js", "Claude 拆標題") : null;
+  // Claude 排標題（2026-11-12 起，只有大盤小報）：建立工作只填一行標題，這裡分成白、黃字，
+  // 2026-12-15 起連畫面上每一行怎麼折也一起排（public/claude-title.json）。不需要任何前置，一開始就跑。
+  const claudeTitle = TEMPLATE === "dapan" ? runBackground("node scripts/claude-title.js", "Claude 排標題") : null;
 
   if (SKIP_GENERATE) {
     // ── 跳過生成：直接用現有 public/heygen.mp4，不呼叫 HeyGen/MiniMax ──
@@ -1988,7 +1989,7 @@ async function main() {
   transcribeWithRetry();
   if (claudeTitle) {
     const r = await claudeTitle;
-    log((r.ok ? "🤖 " : "⚠️ Claude 拆標題沒跑完（照標點切）：") + (r.stdout.trim() || r.stderr.trim().slice(-400)));
+    log((r.ok ? "🤖 " : "⚠️ Claude 排標題沒跑完（照標點切）：") + (r.stdout.trim() || r.stderr.trim().slice(-400)));
   }
   if (claudePlan) {
     const r = await claudePlan;
