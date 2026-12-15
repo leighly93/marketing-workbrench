@@ -18,23 +18,23 @@ new Function('module', 'exports', esbuild.transformSync(src, { loader: 'ts', for
 const { splitTitle, layoutTitle, fallbackRows, validTitleLines, textEm, TITLE_LINE_EM } = mod.exports;
 const splitter = require(path.join(APP, 'scripts/title-splitter'));
 
-const OPTS = { maxWidthPx: 706, maxHeightPx: 340, maxSize: 90 };   // 跟 DapanLandscapeComposition.tsx 一致
+const OPTS = { maxWidthPx: 706, maxHeightPx: 430, maxSize: 100 };   // 跟 DapanLandscapeComposition.tsx 一致
 const texts = (rows) => rows.map((r) => r.text);
 
-test('照 Claude 排的行；整組同一個字級，取「上限 90、最寬那行塞得下、行數塞得下高度」最小的', () => {
+test('照 Claude 排的行；整組同一個字級，取「上限 100、最寬那行塞得下、行數塞得下高度」最小的', () => {
   const title = '台股創新高\n為什麼跌的股票反而比較多';
   const lines = [{ text: '台股創新高', group: 0 }, { text: '為什麼跌的股票', group: 1 }, { text: '反而比較多', group: 1 }];
   const r = layoutTitle(title, lines, OPTS);
   assert.equal(r.byClaude, true);
   assert.deepEqual(r.rows, lines);
-  assert.equal(r.fontSize, Math.min(90, Math.floor(706 / (7 * 1.08)), Math.floor(340 / (3 * 1.3))));   // 87
+  assert.equal(r.fontSize, Math.min(100, Math.floor(706 / (7 * 1.08)), Math.floor(430 / (3 * 1.3))));   // 93
 
   // 短標題放到上限；四行受高度限制
-  assert.equal(layoutTitle('滿場綠油油\n錢跑去哪?', [{ text: '滿場綠油油', group: 0 }, { text: '錢跑去哪?', group: 1 }], OPTS).fontSize, 90);
+  assert.equal(layoutTitle('滿場綠油油\n錢跑去哪?', [{ text: '滿場綠油油', group: 0 }, { text: '錢跑去哪?', group: 1 }], OPTS).fontSize, 100);
   const four = layoutTitle('一週跌掉10%，138檔跌停\n外資期貨空單卻在減少？', [
     { text: '一週跌掉10%', group: 0 }, { text: '138檔跌停', group: 0 }, { text: '外資期貨空單', group: 1 }, { text: '卻在減少？', group: 1 },
   ], OPTS);
-  assert.equal(four.fontSize, Math.floor(340 / (4 * 1.3)));
+  assert.equal(four.fontSize, Math.floor(430 / (4 * 1.3)));   // 82（重出 ql53 原本 65px）
 });
 
 test('Claude 的行對不上這支的標題（別支的、改過稿）或格式不對 → 不用，走後備', () => {
@@ -47,7 +47,7 @@ test('Claude 的行對不上這支的標題（別支的、改過稿）或格式�
   const r = layoutTitle(title, [{ text: '滿場綠油油', group: 0 }], OPTS);
   assert.equal(r.byClaude, false);
   assert.deepEqual(texts(r.rows), ['下週有機會', '突破五萬點嗎？']);
-  assert.equal(r.fontSize, 90);
+  assert.equal(r.fontSize, Math.floor(706 / (7 * 1.08)));   // 「突破五萬點嗎？」7 字塞滿寬 → 93
 });
 
 test('後備：太長的句子只在詞與詞之間折（不再切出「股／票」「漲多／久」）', () => {

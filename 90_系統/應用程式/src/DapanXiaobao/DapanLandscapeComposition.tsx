@@ -324,11 +324,15 @@ const LandscapeDateBadge: React.FC = () => {
 // 以前（2026-11-12）的基準是 74px（使用者「標題字太小了！放大再放大但不要太超過」），一行放得下約 8.8 個字，
 // title-layout.ts 的 TITLE_LINE_EM 就是照 74px 算的。
 const TITLE_COLORS = ['#ffffff', '#FFE600'];
-/** 短標題最大放到這裡（2026-12-15 比較圖 B1：74 → 90） */
-const TITLE_MAX_SIZE = 90;
-const TITLE_TOP = 470;
-/** 標題往下最多佔到 470 + 340 = 810，再下面是面板底部的波浪與台灣圖；四行時約 65px */
-const TITLE_MAX_HEIGHT = 340;
+/** 短標題最大放到這裡（2026-12-15 比較圖 B1：74 → 90；同日重出 ql53 後使用者「可以再放大一點跟往上一點」→ 100） */
+const TITLE_MAX_SIZE = 100;
+/**
+ * 標題框頂端。表頭「大盤小報」藍條底部約 y=385（量自 dapan-intro-frame-horizontal.png），
+ * 2026-12-15 使用者「往上一點」：470 → 410（行高 1.3 的上半留白再墊十幾 px，不會貼到藍條）。
+ */
+const TITLE_TOP = 410;
+/** 標題往下最多佔到 410 + 430 = 840，底部波浪亮線約 y 800～850 起、台灣圖約 880；四行時約 82px */
+const TITLE_MAX_HEIGHT = 430;
 const TITLE_LEFT = PANEL_LEFT_X + 12;
 const TITLE_RIGHT = 24;
 

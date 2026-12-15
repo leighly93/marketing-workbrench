@@ -21,7 +21,7 @@ const SYSTEM_PROMPT = '你是財經短影音的標題排版助手。只輸出 JS
  * 跟 title-layout.ts 的 TITLE_LINE_EM 同一個值；改面板寬或基準字級兩邊要一起改。
  */
 const LINE_EM = 8.8;
-/** 整個標題最多幾行：面板從標題頂端到底部波浪約 340px，四行 65px 是能接受的下限 */
+/** 整個標題最多幾行：標題框高 430px（y 410～840），四行約 82px */
 const MAX_LINES = 4;
 
 /** 字寬估算，跟 title-layout.ts 的 textEm 同一套：中文／全形 1em、英數 0.62em、空白 0.3em */
