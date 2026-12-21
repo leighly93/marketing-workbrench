@@ -60,8 +60,9 @@ const NOTE = (() => { try { return fs.readFileSync(arg('note', 'public/claude-no
 const FIXED = (() => {
   try {
     const j = JSON.parse(fs.readFileSync(arg('fixed', 'public/claude-fixed.json'), 'utf-8'));
-    return { fixed: j.fixed || [], hints: j.hints || [], noShot: j.noShot || [] };
-  } catch (_) { return { fixed: [], hints: [], noShot: [] }; }
+    return { fixed: j.fixed || [], hints: j.hints || [], noShot: j.noShot || [],
+      lockRest: !!j.lockRest, open: j.open || [], freed: j.freed || [] };
+  } catch (_) { return { fixed: [], hints: [], noShot: [], lockRest: false, open: [], freed: [] }; }
 })();
 
 function done(msg, code = 0) {
@@ -169,9 +170,19 @@ function main() {
     im.hint = { ...span, name: '人工修正', how: 'exact' };
     console.log(`（人工修正：${h.src} 固定配在字 ${h.startCharIdx}–${h.endCharIdx}，框交給 Claude）`);
   }
-  const fixedShots = FIXED.fixed.filter((f) => images.some((x) => x.file === f.src) && unitSpan(f));
+  let fixedShots = FIXED.fixed.filter((f) => images.some((x) => x.file === f.src) && unitSpan(f));
+  // 照上一支鎖住的（keep）遇到人這次改的位置就讓開：人拖過去的圖、不放截圖、指定配在這句的圖優先
+  const userFixed = fixedShots.filter((f) => !f.keep);
+  let keptPrev = fixedShots.filter((f) => f.keep);
+  for (const r of [...userFixed, ...FIXED.noShot, ...FIXED.hints]) {
+    const { kept, dropped } = planner.clipSegments(keptPrev, r, units);
+    keptPrev = kept;
+    for (const d of dropped) console.log(`（上一支 ${d.src} 配在字 ${d.startCharIdx}–${d.endCharIdx}，這次那裡照你的修正改，讓開）`);
+  }
+  fixedShots = userFixed.concat(keptPrev);
   if (fixedShots.length || FIXED.noShot.length) {
-    console.log(`（人工修正：${fixedShots.length} 段照人改的框鎖住、${FIXED.noShot.length} 段不放截圖）`);
+    console.log(`（人工修正：${userFixed.length} 段照人改的框鎖住、${FIXED.noShot.length} 段不放截圖`
+      + `${FIXED.lockRest ? `、沒標的 ${keptPrev.length} 段照上一支原樣不動` : ''}）`);
   }
 
   if (NOTE) console.log(`（這支有給 Claude 的指示：${NOTE.slice(0, 80)}${NOTE.length > 80 ? '…' : ''}）`);
@@ -190,6 +201,9 @@ function main() {
     plan.segments = kept;
     for (const d of dropped) console.log(`（${d.src} 原本配在字 ${d.startCharIdx}–${d.endCharIdx}，那裡有人工修正，拿掉）`);
   }
+  // 照修正重新出片（2026-12-21 使用者：只有標了的格子要依照修改建議重排）：
+  // Claude 只能在「只說錯、沒給答案」的格子與指定配圖的句子放圖；放錯句子／配錯圖的那張可以改放別句。其他地方一律不新增。
+  if (FIXED.lockRest) plan.segments = require('./claude-review').keepInOpen(plan.segments, FIXED);
   if (!plan.segments.length && !fixedShots.length) doneWithOutlook('Claude 排配圖：Claude 判斷沒有句子適合配圖，照舊用人工標注');
 
   // 動態段落第一步就定了，先寫出去（2026-12-14 分段產講者）：run.js 要靠它決定哪幾段不產 HeyGen，
@@ -256,9 +270,10 @@ function main() {
   for (const f of fixedShots) {
     const im = images.find((x) => x.file === f.src);
     const region = f.region || { x: 0, y: 0, w: im.width, h: im.height };
-    shots.push({ src: f.src, title: '', region, imgW: im.width, imgH: im.height,
+    shots.push({ src: f.src, title: f.title || '', region, imgW: im.width, imgH: im.height,
       startCharIdx: f.startCharIdx, endCharIdx: f.endCharIdx, ...(f.cell ? { cell: f.cell } : {}),
-      _claude: { why: '人工修正（上一支檢查配圖時改的）', cellSource: 'manual-review' } });
+      _claude: f.keep ? { why: '上一支沒標要改，照原樣', cellSource: 'prev-kept' }
+        : { why: '人工修正（上一支檢查配圖時改的）', cellSource: 'manual-review' } });
     if (f.cell) boxed++;
   }
   shots.sort((a, b) => a.startCharIdx - b.startCharIdx);

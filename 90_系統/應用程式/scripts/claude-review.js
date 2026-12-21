@@ -196,8 +196,12 @@ function memoryItems(items, rows, extras = [], chars = []) {
  *   fixed   有框或有裁切：整段照人的，不給 Claude 排
  *   hints   只換了圖、沒畫框：那張圖一定配在這幾句（框交給 Claude）
  *   noShot  這幾句不放截圖
+ * lockRest（2026-12-21 使用者：「只有標了的格子要依照我的修改建議重排」）：
+ *   沒標、或標 👍 的列照上一支原樣鎖住（fixed 裡 keep: true，同一張圖、同樣裁切與框、同一句）；
+ *   open   只說錯、沒給答案的列的位置 —— Claude 只能在這裡（與 hints 的位置）放圖
+ *   freed  放錯句子／配錯圖又沒給答案的那張圖 —— Claude 可以把它改放到別句
  */
-function fixedPlan(items, rows, extras = []) {
+function fixedPlan(items, rows, extras = [], { lockRest = false } = {}) {
   const fixed = []; const hints = []; const noShot = [];
   for (const x of extras) {
     if (x.verdict !== 'missing') continue;
@@ -217,7 +221,43 @@ function fixedPlan(items, rows, extras = []) {
       hints.push({ ...range, src: it.src });
     }
   }
-  return { fixed, hints, noShot };
+  if (!lockRest) return { fixed, hints, noShot };
+  const open = []; const freed = [];
+  const flagged = new Set();
+  for (const it of items) {
+    if (it.verdict === 'ok') continue;
+    flagged.add(it.i);
+    const row = rows.find((r) => r.i === it.i);
+    if (!row || it.verdict === 'noShot' || hasFix(it, row)) continue;
+    open.push({ startCharIdx: row.startCharIdx, endCharIdx: row.endCharIdx });
+    if ((it.verdict === 'wrongPlace' || it.verdict === 'wrongImage') && row.src && !freed.includes(row.src)) freed.push(row.src);
+  }
+  for (const row of rows) {
+    if (flagged.has(row.i) || !row.src) continue;
+    fixed.push({ startCharIdx: row.startCharIdx, endCharIdx: row.endCharIdx, src: row.src,
+      region: box(row.region), cell: box(row.cell), imgW: row.imageWidth || null, imgH: row.imageHeight || null, keep: true });
+  }
+  return { fixed, hints, noShot, lockRest: true, open, freed };
+}
+
+/**
+ * 照修正重新出片時 Claude 排的段落只留在允許的位置（純函式，claude-shot-plan.js 用）：
+ *   freed 裡的圖（人說放錯句子／配錯圖、沒給答案）→ 照 Claude 的位置；
+ *   其他 → 只留跟 open／hints 重疊的部分，超出的句子裁掉；完全沒重疊就不要。
+ */
+function keepInOpen(segments, fx, log = console.log) {
+  const allowed = [...(fx.open || []), ...(fx.hints || [])];
+  const freed = new Set(fx.freed || []);
+  const out = [];
+  for (const s of segments) {
+    if (freed.has(s.src)) { out.push(s); continue; }
+    const hits = allowed.filter((r) => r.endCharIdx >= s.startCharIdx && r.startCharIdx <= s.endCharIdx);
+    if (!hits.length) { log(`（${s.src} 原本要配在字 ${s.startCharIdx}–${s.endCharIdx}，這裡你沒標要改，照上一支不動）`); continue; }
+    const a = Math.max(s.startCharIdx, Math.min(...hits.map((h) => h.startCharIdx)));
+    const b = Math.min(s.endCharIdx, Math.max(...hits.map((h) => h.endCharIdx)));
+    out.push({ ...s, startCharIdx: a, endCharIdx: b });
+  }
+  return out;
 }
 
 /** 只說錯、沒給正確答案的段落 → 自動補一句給 Claude 的指示 */
@@ -233,4 +273,5 @@ function autoNote(items, rows) {
   return lines.join('；');
 }
 
-module.exports = { VERDICTS, textOf, withPhrases, rowSummary, shotsSummary, normalizeItems, normalizeExtras, correctionRows, memoryItems, fixedPlan, autoNote, hasFix };
+module.exports = {
+  VERDICTS, textOf, withPhrases, rowSummary, shotsSummary, normalizeItems, normalizeExtras, correctionRows, memoryItems, fixedPlan, keepInOpen, autoNote, hasFix };

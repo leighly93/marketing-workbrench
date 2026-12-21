@@ -3351,7 +3351,16 @@ const server = http.createServer(async (req, res) => {
       if (redoBody.useReview && src.claudeReview && src.planView) {
         const { rows } = reviewRows(src);
         const its = src.claudeReview.items || [];
-        claudeFixed = CLAUDE_REVIEW.fixedPlan(its, rows, src.claudeReview.extras || []);
+        // 只有標了的格子照修正重排，沒標的照上一支原樣鎖住（2026-12-21 使用者定案）
+        claudeFixed = CLAUDE_REVIEW.fixedPlan(its, rows, src.claudeReview.extras || [], { lockRest: true });
+        // 鎖住的卡片小標題照上一支（planView 沒帶標題，從上一支實際出片的 claude-annotations.json 找同一張圖、重疊的那段）
+        let prevShots = [];
+        try { prevShots = JSON.parse(fs.readFileSync(jobPath(src.id, 'state', 'public', 'claude-annotations.json'), 'utf-8')).shots || []; } catch (_) {}
+        for (const f of claudeFixed.fixed) {
+          const hit = prevShots.find((s) => s && s.src === f.src && typeof s.title === 'string' && s.title
+            && s.startCharIdx <= f.endCharIdx && s.endCharIdx >= f.startCharIdx);
+          if (hit) f.title = hit.title;
+        }
         const extra = CLAUDE_REVIEW.autoNote(its, rows);
         if (extra) claudeNote = [claudeNote, extra].filter(Boolean).join('\n').slice(0, 600);
       }
@@ -3430,7 +3439,8 @@ const server = http.createServer(async (req, res) => {
       rmrf(jobPath(job.id, 'input', CLAUDE_FIXED_FILE));
       const hasFixed = claudeFixed && (claudeFixed.fixed.length || claudeFixed.hints.length || claudeFixed.noShot.length);
       if (hasFixed) fs.writeFileSync(jobPath(job.id, 'input', CLAUDE_FIXED_FILE), JSON.stringify(claudeFixed, null, 2) + '\n');
-      job.claudeFixed = hasFixed ? { fixed: claudeFixed.fixed.length, hints: claudeFixed.hints.length, noShot: claudeFixed.noShot.length } : null;
+      job.claudeFixed = hasFixed ? { fixed: claudeFixed.fixed.filter((f) => !f.keep).length, hints: claudeFixed.hints.length, noShot: claudeFixed.noShot.length,
+        ...(claudeFixed.lockRest ? { kept: claudeFixed.fixed.filter((f) => f.keep).length } : {}) } : null;
       // 素材裡沒有 heygen.mp4（原本是 HeyGen 現生的）→ 從製作快照補一份進去。
       if (!fs.existsSync(jobPath(job.id, 'input', 'heygen.mp4'))) {
         fs.copyFileSync(heygenFrom, jobPath(job.id, 'input', 'heygen.mp4'));

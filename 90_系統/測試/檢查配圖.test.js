@@ -69,6 +69,36 @@ test('照修正重新出片：有框的鎖住、只換圖的變提示、不放�
   assert.match(R.autoNote(vague, ROWS), /「類股重挫」上次框錯位置：框太下面/);
 });
 
+test('照修正重新出片 lockRest：沒標的照上一支鎖住，只說錯的格子留給 Claude（2026-12-21 使用者：只有標了的格子要重排）', () => {
+  const items = R.normalizeItems([
+    { i: 0, verdict: 'ok' },
+    { i: 1, verdict: 'wrongBox', note: '框太下面' },                       // 只說錯 → 留給 Claude
+  ], ROWS, IMAGES);
+  const f = R.fixedPlan(items, ROWS, [], { lockRest: true });
+  assert.equal(f.lockRest, true);
+  assert.deepEqual(f.fixed.map((x) => [x.src, x.startCharIdx, x.endCharIdx, x.cell, x.keep]), [
+    ['shot1.png', 10, 17, { x: 10, y: 120, w: 100, h: 30 }, true],     // 👍 的照原樣
+    ['shot3.png', 24, 30, null, true],                                 // 沒標的照原樣
+  ]);
+  assert.deepEqual(f.open, [{ startCharIdx: 18, endCharIdx: 23 }]);
+  assert.deepEqual(f.freed, []);
+  const moved = R.normalizeItems([{ i: 2, verdict: 'wrongPlace' }], ROWS, IMAGES);
+  assert.deepEqual(R.fixedPlan(moved, ROWS, [], { lockRest: true }).freed, ['shot3.png'], '放錯句子沒給答案：那張圖可以改放別句');
+  assert.equal(R.fixedPlan(items, ROWS).lockRest, undefined, '舊呼叫法不變');
+});
+
+test('keepInOpen：Claude 只能放在標了錯的格子，超出的句子裁掉；放錯句子的圖可以換地方', () => {
+  const fx = { open: [{ startCharIdx: 18, endCharIdx: 23 }], hints: [], freed: ['shot9.png'] };
+  const logs = [];
+  const out = R.keepInOpen([
+    { src: 'shot2.png', startCharIdx: 18, endCharIdx: 30 },   // 超出 → 裁回 18–23
+    { src: 'shot4.png', startCharIdx: 0, endCharIdx: 9 },     // 沒標的地方 → 不要
+    { src: 'shot9.png', startCharIdx: 0, endCharIdx: 9 },     // 被說放錯句子的圖 → 照 Claude
+  ], fx, (m) => logs.push(m));
+  assert.deepEqual(out.map((s) => [s.src, s.startCharIdx, s.endCharIdx]), [['shot2.png', 18, 23], ['shot9.png', 0, 9]]);
+  assert.match(logs.join(''), /shot4\.png.*照上一支不動/);
+});
+
 /** 一支 Claude 排好、出完片的大盤小報 */
 function claudeJob(root, id = '20261117-090000-cl01') {
   write(path.join(root, '工作紀錄', id, '_製作資料', 'job.json'), {
@@ -110,14 +140,19 @@ test('API：送出檢查寫進修正紀錄；照修正重新出片帶 claude-fix
   const again = await request('POST', `/api/jobs/${id}/claude-review`, { by: 'Ryan', items: sent.body.review.items });
   assert.equal(again.body.logged, 0);
 
+  // 上一支實際出片的卡片小標題：鎖住照原樣時一起帶過去
+  write(workFile(root, id, 'state', 'public', 'claude-annotations.json'), { by: 'claude', shots: [{ src: 'shot1.png', title: '外資賣超', startCharIdx: 10, endCharIdx: 17 }] });
   const redo = await request('POST', `/api/jobs/${id}/redo`, { note: '', useReview: true });
   assert.equal(redo.status, 200);
   const nj = redo.body.job;
-  assert.deepEqual(nj.claudeFixed, { fixed: 1, hints: 0, noShot: 0 });
+  assert.deepEqual(nj.claudeFixed, { fixed: 1, hints: 0, noShot: 0, kept: 1 });
   assert.match(nj.claudeNote, /「台積電法說」上次其他：這段應該放法說會的圖/);
   const dir = fs.readdirSync(path.join(root, '工作紀錄')).find((d) => d.includes(nj.id));
   const fixed = JSON.parse(fs.readFileSync(path.join(root, '工作紀錄', dir, '素材', 'claude-fixed.json'), 'utf8'));
-  assert.deepEqual(fixed.fixed.map((x) => [x.src, x.startCharIdx]), [['shot2.png', 18]]);
+  assert.deepEqual(fixed.fixed.map((x) => [x.src, x.startCharIdx, !!x.keep, x.title || '']),
+    [['shot2.png', 18, false, ''], ['shot1.png', 10, true, '外資賣超']]);
+  assert.equal(fixed.lockRest, true);
+  assert.deepEqual(fixed.open, [{ startCharIdx: 24, endCharIdx: 30 }], '「其他」只寫了指示、沒給答案 → 那格留給 Claude');
 });
 
 test('API：不是 Claude 排的、或還沒出完片，不能檢查', async (t) => {
@@ -172,6 +207,17 @@ test('claude-shot-plan：人工鎖住的段落原樣放進去，Claude 排的照
   const srcs = r.data.shots.map((s) => [s.startCharIdx, s._claude.cellSource || null]);
   assert.deepEqual(srcs[0], [0, 'manual-review']);
   assert.ok(r.data.shots.some((s) => s.title === '聯發科' && s._claude.cellSource !== 'manual-review'), 'Claude 排的聯發科那段還在');
+});
+
+test('claude-shot-plan lockRest：沒標的照上一支原樣（含小標題），Claude 不能在沒標的地方新增', (t) => {
+  const kept = { startCharIdx: 0, endCharIdx: 5, src: 'shot1.png', title: '大盤', cell: { x: 0, y: 0, w: 1, h: 1 }, keep: true };
+  const r = planWith(t, { fixed: [kept], hints: [], noShot: [], lockRest: true, open: [], freed: [] });
+  assert.match(r.stdout, /沒標的 1 段照上一支原樣不動/);
+  assert.match(r.stdout, /這裡你沒標要改，照上一支不動/);
+  assert.deepEqual(r.data.shots.map((s) => [s.startCharIdx, s.title, s._claude.cellSource]), [[0, '大盤', 'prev-kept']]);
+  // 聯發科那句有標錯（open）→ Claude 照常排
+  const r2 = planWith(t, { fixed: [kept], hints: [], noShot: [], lockRest: true, open: [{ startCharIdx: 14, endCharIdx: 40 }], freed: [] });
+  assert.ok(r2.data.shots.some((s) => s.title === '聯發科' && s._claude.cellSource !== 'prev-kept'), '標了錯的格子 Claude 重排');
 });
 
 test('claude-shot-plan：標「不該放截圖」的句子，Claude 排的拿掉', (t) => {
