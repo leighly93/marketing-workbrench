@@ -41,6 +41,11 @@ const PAGES = {
   },
   'contrib-rank': { zh: '指數 · 貢獻排行（股票／股價／漲跌幅／貢獻點數表）' },
   'index-kline': { zh: '指數 · K線（加權／櫃買）' },
+  // 下面四種是人先裁過的小圖，analyze-app-images.js 判成 unknown，page-anchor.js 的 kindOf 從內容認出來（2026-12-22）
+  'futures-oi': { zh: '期貨 · 法人＆散戶淨未平倉', hint: '一列一個身分（外資、投信、自營商、散戶…），欄位有淨未平倉與增減。講淨空單／淨多單口數 → 框那個身分那一列的淨未平倉數字，不要框到增減欄。' },
+  'sector-dist': { zh: '大盤 · 產業類股漲跌分佈' },
+  breadth: { zh: '大盤 · 個股漲跌分佈（上漲／下跌家數）' },
+  'stock-head': { zh: '個股 · 股價區（裁過的小圖）' },
   'industry-live': { zh: '大盤 · 產業即時' },
   'us-markets': { zh: '大盤 · 美股行情' },
   'portfolio-institutions': { zh: '庫存 · 三大法人' },

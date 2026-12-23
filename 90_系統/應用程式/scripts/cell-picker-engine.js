@@ -33,6 +33,7 @@
 
 const { runClaude, fitSize } = require('./claude-cli');
 const picker = require('./cell-picker');
+const { isStockPage, kindOf, snapToBlocks } = require('./page-anchor');
 
 const ENGINE = (process.env.CELL_PICKER || 'claude-cli').toLowerCase();
 /** 詞框外擴多少 px 當作黃框邊距 */
@@ -88,15 +89,18 @@ function pick({ imagePath, words, width, height, phrase, page, withCrop = false 
  *   steps [{ id: 'U12', text, startCharIdx, endCharIdx }]
  *   → { status: 'picked', crop, stock, steps: [{ id, cell|null, source, text, why }] } | { status: 'failed', error }
  *   stock＝股價卡（裁切左右整張寬、沒框的句子自動框漲跌幅，source='auto-change'）
+ *   habits＝box-habits.js 的 pick()：同一種畫面以前剪輯師框了什麼；source='block'＝對齊成整塊小磚／整格
  * crop 一定包住所有句子的金框（cell-picker.js 的 fitCrop）。
  */
-function pickCard({ imagePath, words, width, height, steps, page, note = '', examples = [], lessons = [] }) {
+function pickCard({ imagePath, words, width, height, steps, page, note = '', examples = [], lessons = [], habits = [] }) {
   if (!enabled()) return { status: 'off' };
   if (ENGINE !== 'claude-cli') return { status: 'failed', error: `不認得的 CELL_PICKER：${ENGINE}` };
   const fit = fitSize(width, height);
   const scale = fit.scale;
   const cands = picker.candidates(words, scale);
-  const prompt = picker.buildCardPrompt({ steps, page, listing: cands.listing, width: fit.width, height: fit.height, note, examples, lessons });
+  const kind = kindOf({ page, words });   // 裁過的小圖頁型常是 unknown，看內容再認一次
+  const habitText = require('./box-habits').text(habits, scale);
+  const prompt = picker.buildCardPrompt({ steps, page: kind || page, listing: cands.listing, width: fit.width, height: fit.height, note, examples, lessons, habits: habitText });
   const r = runClaude({ prompt, system: picker.SYSTEM_PROMPT, images: [{ path: imagePath, width, height }] });
   if (!r.ok) return { status: 'failed', error: r.error };
   const reply = picker.parseCardReply(r.text, cands, steps.map((x) => x.id));
@@ -104,15 +108,19 @@ function pickCard({ imagePath, words, width, height, steps, page, note = '', exa
   // 股價卡（2026-11-12 使用者定案）：上下照 Claude（股名列～屬性列），左右整張寬；個股被點名一定要框漲跌幅
   const claudeCrop = reply.crop ? picker.unscaleBox(reply.crop, scale, width, height) : null;
   // 頁首帶（股名代號列～可當沖列）裡的裁切也一律當股價卡（2026-11-13「CCL的聯茂」裁到標籤列、股名被切掉）
-  const bandCode = picker.stockHeaderBandCode(words || [], claudeCrop, width);
-  const isStock = reply.stock || picker.looksLikeStockHeader(words || [], claudeCrop, width) || !!bandCode;
+  // 只有真的個股頁才套（2026-12-22）：大盤、貢獻排行、期貨這些頁上的四位數不是「這一頁的股票」，Claude 說 stock 也不算；
+  // 看不出是什麼頁就聽 Claude 的，不用四位數去推翻它
+  const stockPage = isStockPage({ page, words });
+  const bandCode = stockPage ? picker.stockHeaderBandCode(words || [], claudeCrop, width) : null;
+  const isStock = stockPage !== false
+    && (reply.stock || (stockPage === true && (picker.looksLikeStockHeader(words || [], claudeCrop, width) || !!bandCode)));
   // stockCrop 要從代號那列找起：Claude 的裁切在代號下面時，把上緣拉到代號上方再交給它
   const anchorCrop = claudeCrop && bandCode && claudeCrop.y > bandCode.y - bandCode.h
     ? { ...claudeCrop, y: Math.round(bandCode.y - bandCode.h), h: claudeCrop.y + claudeCrop.h - Math.round(bandCode.y - bandCode.h) }
     : claudeCrop;
   const stockRegion = isStock && anchorCrop ? picker.stockCrop(anchorCrop, width, words || []) : null;
   const autoChange = () => (stockRegion ? picker.changeCellIn(cands, stockRegion, PAD, width, height) : null);
-  const out = steps.map((st) => {
+  const picked = steps.map((st) => {
     const one = reply.steps.get(st.id);
     if (!one || one.none) {
       const auto = autoChange();
@@ -137,6 +145,8 @@ function pickCard({ imagePath, words, width, height, steps, page, note = '', exa
       why: one.why,
     };
   });
+  // 大盤小磚、貢獻排行的格子是固定版面：Claude 只框裡面的數字時，對齊成整塊（2026-12-22）
+  const out = snapToBlocks(kind, words || [], width, height, picked);
   // 卡片要包住每一句的框
   const cells = out.map((x) => x.cell).filter(Boolean);
   const all = cells.length ? picker.unionBox(cells, 0, width, height) : null;
@@ -159,7 +169,7 @@ function planAssignments({ units, images, note = '', outlook = null, lessons = [
   const planner = require('./shot-planner');
   const { pageName } = require('./app-pages');
   const listed = images.map((im) => {
-    const zh = pageName(im.page);
+    const zh = pageName(kindOf(im));
     // 標籤只寫檔名：另外編「圖N」會跟 shotN 混淆（2026-11-13，「圖3（shot11.png）」被回成 shot3.png）
     return { file: im.file, label: `${im.file}${zh ? `（${zh}）` : ''}`, ocr: planner.ocrSummary(im.words), hint: im.hint || null };
   });

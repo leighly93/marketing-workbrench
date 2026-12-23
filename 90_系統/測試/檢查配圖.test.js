@@ -195,7 +195,7 @@ console.log(JSON.stringify({ type: 'result', is_error: false, result: reply }));
     `--script=${path.join(pub, 'script.txt')}`, `--images=${path.join(dir, 'images.json')}`, `--public=${pub}`, `--out=${out}`,
     `--motion-out=${path.join(pub, 'claude-motion.json')}`, `--fixed=${path.join(dir, 'fixed.json')}`,
     `--note=${path.join(dir, 'none.txt')}`, `--shot-names=${path.join(dir, 'none.json')}`, `--manual-motion=${path.join(dir, 'none.json')}`,
-    `--lessons=${path.join(dir, 'corrections.jsonl')}`],
+    `--lessons=${path.join(dir, 'corrections.jsonl')}`, `--habits=${path.join(dir, 'no-habits.jsonl')}`],
   { encoding: 'utf8', env: { ...process.env, CLAUDE_BIN: fake, CELL_PICKER: 'claude-cli' } });
   const calls = fs.existsSync(path.join(dir, 'calls.log')) ? fs.readFileSync(path.join(dir, 'calls.log'), 'utf8') : '';
   return { stdout, script, calls, data: fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null };

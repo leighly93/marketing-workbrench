@@ -15,6 +15,7 @@
     "correct-subtitles": "node \"90_系統/執行.js\" correct-subtitles",
     "list": "node \"90_系統/執行.js\" list",
     "dedupe:jobs": "node \"90_系統/執行.js\" dedupe:jobs",
+    "backfill:box-habits": "node \"90_系統/執行.js\" backfill:box-habits",
     "check-voices": "node \"90_系統/執行.js\" check-voices",
     "test:v3": "node \"90_系統/執行.js\" test:v3",
     "use-dapan-assets": "node \"90_系統/執行.js\" use-dapan-assets",

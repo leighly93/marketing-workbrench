@@ -34,6 +34,7 @@ const { spawn, execFileSync } = require('child_process');
 // 「你教過的東西」記憶庫。memKeyOf／mergeRuns 一定要跟 auto-shot.js 共用同一份實作 ——
 // 這裡負責寫、auto-shot 負責讀，鍵值算法漂掉的話學到的東西下次就對不上（2026-08-21）。
 const SHOT_MEMORY = require('../scripts/shot-memory');
+const BOX_HABITS = require('../scripts/box-habits');
 const { resolveManualOverlaps } = require('../scripts/script-utils');
 const { imageSize, pickImageSize } = require('../scripts/image-size');
 const CLAUDE_REVIEW = require('../scripts/claude-review');   // 檢查 Claude 排的配圖（2026-11-17）
@@ -1039,11 +1040,23 @@ function reviewRows(job) {
 function appendCorrectionRows(job, rows) {
   if (!rows.length) return;
   const at = nowISO();
-  ensureDir(path.dirname(CORRECTIONS_LOG));
-  fs.appendFileSync(CORRECTIONS_LOG, rows.map((d) => JSON.stringify({
+  const full = rows.map((d) => ({
     at, job: job.id, template: job.template, by: d.by || job.owner || '',
     title: (job.title || '').replace(/\n/g, ' '), ...d,
-  })).join('\n') + '\n');
+  }));
+  ensureDir(path.dirname(CORRECTIONS_LOG));
+  fs.appendFileSync(CORRECTIONS_LOG, full.map((d) => JSON.stringify(d)).join('\n') + '\n');
+  learnBoxHabits(job, full);
+}
+
+/** 修正紀錄裡有框的，順便記成「框了什麼」（box-habits.jsonl，scripts/box-habits.js）。寫不進去不影響存檔 */
+function learnBoxHabits(job, rows) {
+  try {
+    const images = JSON.parse(fs.readFileSync(jobPath(job.id, 'state', 'src', 'app-images.generated.json'), 'utf-8')).images || [];
+    BOX_HABITS.append(BOX_HABITS.FILE(WORKSPACE_ROOT), rows.map((r) => BOX_HABITS.fromCorrection(r, images)).filter(Boolean));
+  } catch (e) {
+    appendLog(job, `\n⚠️ 框法紀錄寫入失敗（修正紀錄照樣有記）：${e.message}\n`);
+  }
 }
 
 /** 檢查配圖存檔：修正紀錄（新的才記）＋拖過的正確框學進記憶庫。回傳 { logged, learned } */
@@ -1625,6 +1638,7 @@ function appendCorrectionsLog(job, diffs) {
     }));
     fs.appendFileSync(CORRECTIONS_LOG, lines.join('\n') + '\n');
     job.correctionsLoggedAt = at;
+    learnBoxHabits(job, lines.map((l) => JSON.parse(l)));
   } catch (e) {
     appendLog(job, `\n⚠️ 修正紀錄彙總檔寫入失敗（不影響出片）：${e.message}\n`);
   }

@@ -67,6 +67,7 @@ function loadServer(root, options = {}) {
     http: { createServer(handler) { route = handler; return { on() {}, listen: blocked }; } },
     child_process: options.childProcess || new Proxy({}, { get: () => blocked }),
     '../scripts/shot-memory': localRequire('../scripts/shot-memory'),
+    '../scripts/box-habits': localRequire('../scripts/box-habits'),
     '../scripts/image-size': localRequire('../scripts/image-size'),
     '../scripts/job-dedupe': localRequire('../scripts/job-dedupe'),
     '../scripts/claude-review': localRequire('../scripts/claude-review'),

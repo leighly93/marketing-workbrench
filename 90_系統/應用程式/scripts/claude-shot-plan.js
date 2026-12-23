@@ -52,6 +52,11 @@ const LESSONS_FILE = (() => {
   const hit = process.argv.find((a) => a.startsWith('--lessons='));
   return hit ? path.resolve(hit.slice('--lessons='.length)) : dataPath(workspaceRoot(ROOT), 'corrections.jsonl');
 })();
+// 剪輯師的框法（box-habits.js）；測試用 --habits= 指到合成檔
+const HABITS_FILE = (() => {
+  const hit = process.argv.find((a) => a.startsWith('--habits='));
+  return hit ? path.resolve(hit.slice('--habits='.length)) : require('./box-habits').FILE(workspaceRoot(ROOT));
+})();
 const MANUAL_MOTION = arg('manual-motion', 'public/motion.json');
 // 重新出片時寫給 Claude 的指示（2026-11-12，只影響那一支）
 const NOTE = (() => { try { return fs.readFileSync(arg('note', 'public/claude-note.txt'), 'utf-8').trim(); } catch (_) { return ''; } })();
@@ -219,6 +224,10 @@ function main() {
   // 人工示範（90_系統/資料/shot-memory.json 的 pagesMulti）：同一種頁面以前人怎麼裁、怎麼框，給 Claude 參考
   const memory = require('./shot-memory');
   const pagesMulti = memory.read(workspaceRoot(ROOT)).pagesMulti;
+  // 框法（2026-12-22）：認畫面內容、不認長寬，記的是「框了什麼」。這張圖找得到就用它；找不到才退回下面兩份只認長寬比的舊紀錄
+  const HABITS = require('./box-habits');
+  const habitRows = HABITS.read(HABITS_FILE);
+  let habited = 0;
   let exampled = 0;
   let lessoned = 0;
 
@@ -228,15 +237,19 @@ function main() {
     const im = images.find((x) => x.file === seg.src);
     const segUnits = units.filter((u) => u.startCharIdx >= seg.startCharIdx && u.endCharIdx <= seg.endCharIdx);
     const steps = segUnits.map((u) => ({ id: `U${u.i}`, text: u.text, startCharIdx: u.startCharIdx, endCharIdx: u.endCharIdx }));
+    const habits = HABITS.pick(habitRows, im, steps.map((x) => x.text).join(''));
+    if (steps.length && habits.length) habited++;
     const r = steps.length
-      ? engine.pickCard({ imagePath: im.path, words: im.words, width: im.width, height: im.height, steps, page: im.page, note: NOTE,
+      ? engine.pickCard({ imagePath: im.path, words: im.words, width: im.width, height: im.height, steps, page: im.page, note: NOTE, habits,
         examples: (() => {
+          if (habits.length) return [];
           const ex = memory.examplesFor(pagesMulti, memory.memKeyOf({ page: im.page, width: im.width, height: im.height, stockCode: im.stockCode }),
             steps.map((x) => x.text).join(''));
           if (ex.length) exampled++;
           return ex;
         })(),
         lessons: (() => {
+          if (habits.length) return [];
           const ls = LESSONS.boxLessons(lessonRows, memory.memKeyOf({ page: im.page, width: im.width, height: im.height, stockCode: im.stockCode }));
           if (ls.length) lessoned++;
           return ls;
@@ -292,6 +305,7 @@ function main() {
   const mlines = (plan.motions || []).map((m) => `   動態 字 ${m.startCharIdx}–${m.endCharIdx}（${m.why}）`);
   const hinted = plan.segments.filter((s) => s.hinted).length;
   if (hinted) console.log(`（${hinted} 張照檔名提示配位置）`);
+  if (habited) console.log(`（${habited} 張卡片附上了以前的框法：同一種畫面剪輯師框了什麼）`);
   if (exampled) console.log(`（${exampled} 張卡片附上了人工示範：同一種頁面以前剪輯師怎麼裁、怎麼框）`);
   if (lessoned) console.log(`（${lessoned} 張卡片附上了以前框錯被改過的紀錄：同一種頁面）`);
   const flines = facts.map((f) => `   字卡 字 ${f.startCharIdx}–${f.endCharIdx}：${f.items.map((it) => `${it.label} ${it.value}`).join('｜')}`);

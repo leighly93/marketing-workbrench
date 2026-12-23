@@ -251,7 +251,7 @@ function examplesText(examples, width, height) {
   ].join('\n');
 }
 
-function buildCardPrompt({ steps, page, listing, width, height, note = '', examples = [], lessons = [] }) {
+function buildCardPrompt({ steps, page, listing, width, height, note = '', examples = [], lessons = [], habits = '' }) {
   return [
     '這是一張 APP 截圖。影片會把講到的那一塊 UI 裁出來做成一張卡片，旁白一句一句講，金框跟著每一句移到它講的地方。',
     '',
@@ -281,6 +281,8 @@ function buildCardPrompt({ steps, page, listing, width, height, note = '', examp
     '- 個股被點名（例「就連大哥台積電」「聯發科都撐不住」「欣興等 PCB 族群更是重災區」）算有講到它：框它的漲跌幅（點數＋百分比）。',
     '- 圖上沒有對應的東西（開場、評論、圖上沒有的項目）→ none: true。',
     '- 優先從編號挑（words／rows）；OCR 沒讀到的部分才用 box: [x, y, w, h] 補，兩者會合併。',
+    '',
+    habits,
     '',
     examplesText(examples, width, height),
     '',
@@ -315,11 +317,14 @@ function parseCardReply(text, cands, stepIds) {
  *   ② 標籤列：代號下方超過 5 個字高、貼左邊（x < 寬 5%）的第一個詞（「上市」）→ 下緣停在那列上方
  *   下緣再用「總量」那列往下 3.4 個字高壓住（標籤列 OCR 漏讀時會抓到下一列）；都對不到就退回 Claude 的上下緣。
  */
+// 剛好四位數才是代號。以前只要「含四位數」就算，期貨淨空單「-107488」、大盤「39621.2」都被當成股票代號，
+// 整張當股價卡、把 Claude 框對的地方換掉（2026-12-22 查：檢查過的 5 支有 7 格是這樣錯的）
+const STOCK_CODE_RE = /(?<![\d.,+\-−/])\d{4}(?![\d.,/%])/;
 function stockCodeWord(words, crop, width) {
   // 股名代號一定在「總量」那列上面（聯發科那張 OCR 漏了股名列，總量「5608」差點被當成代號）
   const vol = words.filter((w) => /總/.test(w.t) && w.y >= crop.y - 60 && w.y <= crop.y + crop.h).sort((a, b) => a.y - b.y)[0];
   return words
-    .filter((w) => /\d{4}/.test(w.t) && w.y >= crop.y - 60 && w.y <= crop.y + crop.h
+    .filter((w) => STOCK_CODE_RE.test(w.t) && w.y >= crop.y - 60 && w.y <= crop.y + crop.h
       && (!vol || w.y + w.h <= vol.y + 2)
       && w.x + w.w / 2 > width * 0.25 && w.x + w.w / 2 < width * 0.75)
     .sort((a, b) => a.y - b.y)[0] || null;
