@@ -18,8 +18,9 @@ const habits = require(path.join(APP, 'scripts/box-habits'));
 
 // 引擎一載入就抓走 runClaude，要先換成假的
 const cli = require(path.join(APP, 'scripts/claude-cli'));
-let reply = null; let asked = '';
-cli.runClaude = ({ prompt }) => { asked = prompt; return { ok: true, text: JSON.stringify(reply) }; };
+let reply = null; let asked = ''; let model = '';
+const realRunClaude = cli.runClaude;
+cli.runClaude = ({ prompt, model: m }) => { asked = prompt; model = m; return { ok: true, text: JSON.stringify(reply) }; };
 const engine = require(path.join(APP, 'scripts/cell-picker-engine'));
 
 /** s 倍大小、往下移 dy 的詞框 */
@@ -133,4 +134,22 @@ test('接線：排配圖讀框法、有框法就不再附只認長寬比的舊�
   assert.equal((plan.match(/if \(habits\.length\) return \[\];/g) || []).length, 2);
   const server = fs.readFileSync(path.join(APP, 'server/index.js'), 'utf8');
   assert.equal((server.match(/  learnBoxHabits\(job, /g) || []).length, 2);
+});
+
+test('模型：排配圖固定 Sonnet 5.6，真的帶進 claude 的參數；沒指定的呼叫不帶（2026-12-23 使用者定案）', () => {
+  pick(image(place(TILES), 1206, 1150), { crop: null, steps: [] }, ['x']);
+  assert.equal(model, process.env.CELL_PICKER_MODEL || 'claude-sonnet-5-6');
+  assert.equal((fs.readFileSync(path.join(APP, 'scripts/cell-picker-engine.js'), 'utf8').match(/runClaude\(\{\s*model: MODEL,/g) || []).length, 3, '三個呼叫都要固定');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-'));
+  const before = process.env.CLAUDE_BIN;
+  try {
+    const fake = path.join(dir, 'claude');
+    fs.writeFileSync(fake, `#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({type:'result',is_error:false,result:process.argv.slice(2).join(' ')})));\n`, { mode: 0o755 });
+    process.env.CLAUDE_BIN = fake;
+    assert.match(realRunClaude({ prompt: 'x', system: 's', model: 'claude-sonnet-5-6' }).text, /--model claude-sonnet-5-6$/);
+    assert.doesNotMatch(realRunClaude({ prompt: 'x', system: 's' }).text, /--model/);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_BIN; else process.env.CLAUDE_BIN = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

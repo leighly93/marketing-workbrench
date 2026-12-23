@@ -11,7 +11,7 @@
  * 只給「引擎層」用（cell-picker-engine.js…）。AGENTS.md：業務邏輯不得新增供應者 CLI 呼叫。
  *
  * 介面：
- *   runClaude({ prompt, system, images?: [檔案路徑 | { path, width, height }], timeoutMs? })
+ *   runClaude({ prompt, system, images?: [檔案路徑 | { path, width, height }], timeoutMs?, model? })
  *     → { ok: true, text } | { ok: false, error }
  *   一律不丟例外：沒裝 CLI、沒登入、用量上限、逾時都回 ok:false，呼叫端自己降級。
  *
@@ -99,7 +99,7 @@ function describeFailure(e) {
   return err || (e && e.message ? String(e.message).slice(0, 300) : '未知錯誤');
 }
 
-function runClaude({ prompt, system, images = [], timeoutMs = 120000 }) {
+function runClaude({ prompt, system, images = [], timeoutMs = 120000, model = '' }) {
   let content;
   try {
     content = [...images.map(imageBlock), { type: 'text', text: prompt }];
@@ -117,6 +117,7 @@ function runClaude({ prompt, system, images = [], timeoutMs = 120000 }) {
     '--allowed-tools', '',
     '--strict-mcp-config',
     '--exclude-dynamic-system-prompt-sections',
+    ...(model ? ['--model', model] : []),   // 沒給就用訂閱帳號的預設模型
   ];
   let last = null;
   // 失敗重試一次（claude -p 偶爾秒退，見 motion-engine.js）

@@ -27,7 +27,9 @@
  *
  * ── 能力限制 ──────────────────────────────────────────────────
  *   優先從 OCR 讀到的字裡挑；OCR 漏讀時才讓 Claude 自己給座標（source='claude-box'，精度較差）。
- *   模型＝訂閱帳號的預設模型（claude -p 不指定 --model），版本跟著 Claude Code 更新。
+ *   模型固定 claude-sonnet-5-6（2026-12-23 使用者看過 Sonnet 5.5／5.6／Opus 5.6 的對照影片後定案用較新的 Sonnet）。
+ *   寫完整名稱、不寫 sonnet：Mac mini 的 Claude Code 2.1.286 把 sonnet 解讀成 5.5，會悄悄用到舊的。
+ *   要換：.env 設 CELL_PICKER_MODEL=完整模型名。模型停用時 claude 會回錯誤，照失敗處理，不會自動換別的。
  *   每段一次呼叫，約 15～40 秒、16K 上下的 input token（多半是 CLI 本身的固定開銷）。
  */
 
@@ -36,6 +38,7 @@ const picker = require('./cell-picker');
 const { isStockPage, kindOf, snapToBlocks } = require('./page-anchor');
 
 const ENGINE = (process.env.CELL_PICKER || 'claude-cli').toLowerCase();
+const MODEL = (process.env.CELL_PICKER_MODEL || '').trim() || 'claude-sonnet-5-6';
 /** 詞框外擴多少 px 當作黃框邊距 */
 const PAD = 12;
 
@@ -51,7 +54,7 @@ function pick({ imagePath, words, width, height, phrase, page, withCrop = false 
   const scale = fit.scale;
   const cands = picker.candidates(words, scale);
   const prompt = picker.buildPrompt({ phrase, page, listing: cands.listing, width: fit.width, height: fit.height, withCrop });
-  const r = runClaude({ prompt, system: picker.SYSTEM_PROMPT, images: [{ path: imagePath, width, height }] });
+  const r = runClaude({ model: MODEL, prompt, system: picker.SYSTEM_PROMPT, images: [{ path: imagePath, width, height }] });
   if (!r.ok) return { status: 'failed', error: r.error };
   const reply = picker.parseReply(r.text, cands);
   if (!reply) return { status: 'failed', error: `回覆不是預期的 JSON：${r.text.slice(0, 200)}` };
@@ -101,7 +104,7 @@ function pickCard({ imagePath, words, width, height, steps, page, note = '', exa
   const kind = kindOf({ page, words });   // 裁過的小圖頁型常是 unknown，看內容再認一次
   const habitText = require('./box-habits').text(habits, scale);
   const prompt = picker.buildCardPrompt({ steps, page: kind || page, listing: cands.listing, width: fit.width, height: fit.height, note, examples, lessons, habits: habitText });
-  const r = runClaude({ prompt, system: picker.SYSTEM_PROMPT, images: [{ path: imagePath, width, height }] });
+  const r = runClaude({ model: MODEL, prompt, system: picker.SYSTEM_PROMPT, images: [{ path: imagePath, width, height }] });
   if (!r.ok) return { status: 'failed', error: r.error };
   const reply = picker.parseCardReply(r.text, cands, steps.map((x) => x.id));
   if (!reply) return { status: 'failed', error: `回覆不是預期的 JSON：${r.text.slice(0, 200)}` };
@@ -175,6 +178,7 @@ function planAssignments({ units, images, note = '', outlook = null, lessons = [
   });
   const prompt = planner.buildPrompt({ units, images: listed, note, outlook, lessons });
   const ask = (text) => runClaude({
+    model: MODEL,
     prompt: text,
     system: planner.SYSTEM_PROMPT,
     images: images.map((im) => ({ path: im.path, width: im.width, height: im.height })),
