@@ -2347,6 +2347,7 @@ function collectMotionAssets(job) {
       // basename：_niceName 是拿腳本內容組出來的，不給它機會跳出這個目錄
       const name = path.basename(clip[nameKey] || clip[srcKey]);
       ensureDir(dir);
+      detach(path.join(dir, name));   // 去重後可能跟快照共用同一份
       fs.copyFileSync(from, path.join(dir, name));
       clips.push({ name, size: fs.statSync(from).size });
     }
@@ -2375,7 +2376,9 @@ function syncPatchedAvatar(job) {
     for (const where of [['state', 'public'], ['input']]) {
       const cov = jobPath(job.id, ...where, HEYGEN_COVERAGE_FILE);
       if (!fs.existsSync(cov) || fs.readFileSync(cov, 'utf-8') === now) continue;
-      fs.copyFileSync(path.join(ROOT, 'public', 'heygen.mp4'), jobPath(job.id, ...where, 'heygen.mp4'));
+      const to = jobPath(job.id, ...where, 'heygen.mp4');
+      detach(to);   // 去重後跟來源工作、備份共用同一份：不拆開會連別支的講者影片一起蓋掉（2026-12-29）
+      fs.copyFileSync(path.join(ROOT, 'public', 'heygen.mp4'), to);
       fs.writeFileSync(cov, now);
       appendLog(job, `\n✂️ 出片前補產過講者，已更新${where[0] === 'input' ? '素材' : '製作快照'}裡的講者影片\n`);
     }

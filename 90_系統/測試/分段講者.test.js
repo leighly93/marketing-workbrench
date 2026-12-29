@@ -90,22 +90,39 @@ test('解不出時間的動態當作沒有（渲染端也不會貼）', () => {
 });
 
 test('出片前檢查：時間一樣 → 不用補產', () => {
-  const plan = C.planParts({ motions: [{ startCharIdx: 50, endCharIdx: 114 }], times: 字時間(400), audioEnd: 80 });
-  assert.deepEqual(C.missingParts(plan.parts, plan.parts), []);
+  const input = { motions: [{ startCharIdx: 50, endCharIdx: 114 }], times: 字時間(400), audioEnd: 80 };
+  assert.deepEqual(C.missingParts(input, C.planParts(input).parts), []);
 });
 
 test('出片前檢查：兩次轉字幕差幾十毫秒不算缺', () => {
   const have = C.planParts({ motions: [{ startCharIdx: 50, endCharIdx: 114 }], times: 字時間(400), audioEnd: 80 }).parts;
   const shifted = 字時間(400).map((t) => ({ start: t.start + 0.05, end: t.end + 0.05 }));
-  const need = C.planParts({ motions: [{ startCharIdx: 50, endCharIdx: 114 }], times: shifted, audioEnd: 80 }).parts;
-  assert.deepEqual(C.missingParts(need, have), []);
+  assert.deepEqual(C.missingParts({ motions: [{ startCharIdx: 50, endCharIdx: 114 }], times: shifted, audioEnd: 80 }, have), []);
+});
+
+test('2026-12-29 那支：動態結束時間差 0.33 秒，缺的部分被動態蓋住 → 不補產', () => {
+  // 出片時算到動態 58.02～85.02s；第一次產了 0～58.7、84.533～90.216s，影片量到 90.2s
+  const have = [{ start: 0, end: 58.7 }, { start: 84.533, end: 90.216 }];
+  const input = (end) => ({ motions: [{ startCharIdx: 0, endCharIdx: 0 }], times: [{ start: 58.02, end }], audioEnd: 90.2 });
+  assert.deepEqual(C.missingParts(input(85.02), have), []);
+  // 再早到淡出時講者還沒接上（84.6 − 0.3 ＝ 84.3 就開始淡出）→ 真的看得到，要補
+  const miss = C.missingParts(input(84.6), have);
+  assert.equal(miss.length, 1);
+  assert.equal(miss[0].end, 90.2);
+});
+
+test('出片前檢查：可跳的長度掉到 3 秒以下，看得到的地方都有講者 → 不能整支重產', () => {
+  const at = (end) => ({ motions: [{ startCharIdx: 0, endCharIdx: 0 }], times: [{ start: 10, end }], audioEnd: 80, toEndBy: 'flag' });
+  const have = C.planParts(at(14.7)).parts;
+  assert.equal(have.length, 2);
+  assert.equal(C.planParts(at(14.5)).parts.length, 1);
+  assert.deepEqual(C.missingParts(at(14.5), have), []);
 });
 
 test('出片前檢查：動態被拿掉 → 中間那段要整段補產（接縫仍藏在原本的動態裡）', () => {
   const two = [{ startCharIdx: 50, endCharIdx: 114 }, { startCharIdx: 300, endCharIdx: 399 }];
   const have = C.planParts({ motions: two, times: 字時間(400), audioEnd: 80.4 }).parts;
-  const need = C.planParts({ motions: [two[1]], times: 字時間(400), audioEnd: 80.4 }).parts;
-  const miss = C.missingParts(need, have);
+  const miss = C.missingParts({ motions: [two[1]], times: 字時間(400), audioEnd: 80.4, toEndBy: 'rule' }, have);
   assert.equal(miss.length, 1);
   assert.equal(miss[0].start, 0);
 });

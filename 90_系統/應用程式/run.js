@@ -322,8 +322,10 @@ const HEYGEN_DUAL_VOICES = {
 
 // 大盤小報：固定單一 avatar（「每日固定主播」形式，不像投廣模板從池子隨機抽），
 // 2026-08-06 使用者定案。只在 TEMPLATE === "dapan" 時使用。
+// ⚠️ 換 ID 一定要重量人物水平位置：DapanLandscapeComposition.tsx 的 objectPosition 51.2% 只適合 39fe4f31…。
 const DAPAN_AVATAR = { id: "39fe4f312ca44caf83c64e9bec8fd17e", gender: "female" }; // 2026-12-29 使用者再換（原 db26edd3…，2026-12-21 換上；更早 7dd06fd7…，2026-12-18 換上；之前 f2fa9c8e…，2026-11-17 同日先換過 6f5b34c9…；更早 facb6557…；用過 77012ed5…／5bad6432…／484b6346…／cf57d300…／8032bdb6…／c2c2963b…）
-// ⚠️ 2026-12-29 這支 39fe4f31… 還沒驗過下面「換 look 三件事」（比例／水平位置／頭頂 y）；出片後看 heygen.mp4 再決定要不要調版位。
+// 2026-12-29 這支 39fe4f31… 看過第一支的 heygen.mp4：滿版 16:9 沒補白；人物在正中間（x≈960），橫式 objectPosition 改 51.2%；
+//    頭頂 y≈80，比之前幾支高，垂直沒調。直式已關閉，52.7% 沒重算，重開直式前要量。
 // 2026-10-01 改用 77012ed5…：頭頂 y≈145，比 5bad6432…（≈157）高約 12px，構圖差距小，未重算版位。
 // 2026-09-16 換回 5bad6432… 的原因：484b6346… 的**構圖偏高**。三支的來源 heygen.mp4（都是
 // 1920×1080）量到的頭頂 y：5bad6432≈157、77012ed5≈145、484b6346≈103。版型沒有任何垂直位置參數
@@ -334,7 +336,7 @@ const DAPAN_AVATAR = { id: "39fe4f312ca44caf83c64e9bec8fd17e", gender: "female" 
 //    5bad6432… 這支已驗過（0911 的 heygen.mp4 是滿版 1920×1080、左右沒有補白），16:9 是對的。
 // ⚠️ 換 look 一次要看三件事，缺一件就會像 0915 那樣無聲跑掉：
 //    ① 左右有沒有補白（比例）② 人物水平位置（DapanComposition.tsx 的 objectPosition 52.7%／
-//    橫式 56.3%，就是照這支 avatar 量的）③ **人物垂直構圖**（拿來源幀量頭頂 y，跟上面那組比）。
+//    橫式現在 51.2%，照當時的 avatar 量的）③ **人物垂直構圖**（拿來源幀量頭頂 y，跟上面那組比）。
 // 大盤小報：HeyGen 內建語音 voice_id（2026-08-07 使用者要求聲音改用 HeyGen 生、不經 MiniMax）。
 // 2026-08-24 ~ 2026-09-10 這段期間改走 MiniMax、這個常數閒置；2026-09-11 使用者要求改回來，現在又是預設路徑。
 // 2026-09-11 使用者換聲音：dc529e16…（原 f331fe73…）。
@@ -1652,8 +1654,7 @@ async function ensureAvatarCoverage({ fix }) {
   const times = readJson("src/subtitles.json", {})._scriptCharTimes || [];
   // 片長直接量檔案：製作快照不含 src/video-meta.json，--render-only 時那份可能是別支工作留下的
   const audioEnd = segmentsFfmpeg.probeDuration(heygenPath);
-  const need = coverage.planParts({ motions, times, audioEnd, toEndBy: "flag" }).parts;
-  const missing = coverage.missingParts(need, cov.parts);
+  const missing = coverage.missingParts({ motions, times, audioEnd, toEndBy: "flag" }, cov.parts);
   if (!missing.length) {
     log("✅ 講者畫面對過了：動態蓋不到的時間都有真的講者");
     return;

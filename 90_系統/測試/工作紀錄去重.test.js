@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { applicationPath } = require('../paths');
+const { loadServer, workFile, write } = require('./隔離服務');
 
 const APP = applicationPath(path.resolve(__dirname, '../..'));
 const dd = require(path.join(APP, 'scripts/job-dedupe'));
@@ -78,4 +79,25 @@ test('server：寫入工作資料的地方都先 detach、收尾去重、容量�
   assert.match(src, /ensureDir\(path\.dirname\(to\)\);\n\s+detach\(to\);\n\s+fs\.copyFileSync\(from, to\);/, 'copyRecursive／工作備份');
   assert.match(src, /backupJobArtifacts\(job\); \} catch \(_\) \{\}.*\n\s+try \{ dedupeJobs\(job\); \} catch/, '備份完才去重');
   assert.match(src, /return jobDedupe\.diskBytes\(p\);/);
+});
+
+test('補產的講者影片寫回工作：只換這支的，來源工作與備份不動（2026-12-29）', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dedupe-server-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { syncPatchedAvatar } = loadServer(root);
+  for (const id of ['old', 'new']) write(workFile(root, id, 'job.json'), { id });
+  const old = Buffer.alloc(2 * MB, 7);
+  const patched = Buffer.alloc(2 * MB + 5, 8);
+  const mine = [workFile(root, 'new', 'input', 'heygen.mp4'), workFile(root, 'new', 'state', 'public', 'heygen.mp4')];
+  const others = [workFile(root, 'old', 'input', 'heygen.mp4'), workFile(root, 'new', '備份', '工作備份', 'input', 'heygen.mp4')];
+  for (const f of [...mine, ...others]) write(f, old);
+  for (const f of mine) write(path.join(path.dirname(f), 'heygen-coverage.json'), '{"parts":1}');
+  dd.dedupe(path.join(root, '工作紀錄'), { apply: true });
+  assert.equal(fs.statSync(mine[0]).nlink, 4, '先確認真的共用同一份');
+  write(applicationPath(root, 'public/heygen.mp4'), patched);
+  write(applicationPath(root, 'public/heygen-coverage.json'), '{"parts":2}');
+
+  syncPatchedAvatar({ id: 'new' });
+  for (const f of mine) assert.ok(fs.readFileSync(f).equals(patched), '這支要換成補好的');
+  for (const f of others) assert.ok(fs.readFileSync(f).equals(old), '別支與備份要保持原樣');
 });

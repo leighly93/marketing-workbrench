@@ -27,7 +27,7 @@ const FPS = 30;
 const MOTION_FADE_SEC = 0.3;
 /**
  * 接縫緩衝：HeyGen 每一段開頭結尾的姿勢接不起來，接縫要藏在動態全亮的時間裡，
- * 而且離淡入淡出再遠一點（也吸收兩次轉字幕的些微時間差，見 CONTAIN_TOLERANCE_SEC）。
+ * 而且離淡入淡出再遠一點（也吸收兩次轉字幕的時間差，見 missingParts）。
  */
 const SEAM_PAD_SEC = 0.5;
 /** 跳過的範圍少於這麼長就不跳：多一支 HeyGen 工作（排隊、頭尾）不划算 */
@@ -36,12 +36,10 @@ const MIN_SKIP_SEC = 3;
 const MIN_PART_SEC = 1.5;
 /** 跟 render-motion.js 的 TAIL_TOLERANCE_CHARS 一致 */
 const TAIL_TOLERANCE_CHARS = 5;
-/**
- * 出片前檢查時，「需要講者的範圍」超出已產段落多少以內還算有：
- * 兩次轉字幕（MiniMax 音檔 vs 成品 heygen.mp4）會差幾十毫秒。
- * 必須小於 SEAM_PAD_SEC，接縫才仍然落在動態全亮的時間裡。
- */
-const CONTAIN_TOLERANCE_SEC = 0.25;
+/** 出片前檢查時，接縫離淡入淡出至少留這麼多（2 格），避免影格取整後露出來 */
+const VISIBLE_MARGIN_SEC = 2 / FPS;
+/** 片尾：音檔與影片量到的長度會差一點點，已產段落離片尾這麼近就算有到底 */
+const END_TOLERANCE_SEC = 0.25;
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
 const ceilFrame = (sec) => Math.ceil(sec * FPS - 1e-6) / FPS;
@@ -76,13 +74,13 @@ function motionSpans(motions, times, audioEnd, { toEndBy = 'rule' } = {}) {
   return out.sort((a, b) => a.start - b.start);
 }
 
-/** 動態全亮、而且離接縫夠遠的範圍 → 可以不產講者 */
-function skipRanges(spans, audioEnd) {
+/** 動態全亮、而且離接縫夠遠（padSec）的範圍 → 可以不產講者 */
+function skipRanges(spans, audioEnd, { padSec = SEAM_PAD_SEC, minSec = MIN_SKIP_SEC } = {}) {
   const raw = [];
   for (const s of spans) {
-    const start = ceilFrame(s.start + MOTION_FADE_SEC + SEAM_PAD_SEC);
+    const start = ceilFrame(s.start + MOTION_FADE_SEC + padSec);
     // 演到片尾的那段不淡出，也沒有下一段要接 —— 一路跳到最後
-    const end = s.toEnd ? audioEnd : floorFrame(s.end - MOTION_FADE_SEC - SEAM_PAD_SEC);
+    const end = s.toEnd ? audioEnd : floorFrame(s.end - MOTION_FADE_SEC - padSec);
     if (end > start) raw.push({ start, end });
   }
   raw.sort((a, b) => a.start - b.start);
@@ -92,7 +90,7 @@ function skipRanges(spans, audioEnd) {
     if (last && r.start <= last.end) last.end = Math.max(last.end, r.end);
     else merged.push({ ...r });
   }
-  return merged.filter((r) => r.end - r.start >= MIN_SKIP_SEC);
+  return merged.filter((r) => r.end - r.start >= minSec);
 }
 
 /** [0, audioEnd] 扣掉 skips */
@@ -137,13 +135,36 @@ function planParts({ motions, times, audioEnd, toEndBy = 'rule' }) {
 }
 
 /**
- * 出片前檢查：現在需要的每一段講者，有沒有整段落在某一支已產的段落裡。
- * 沒有的就整段重產（兩端本來就在動態全亮的時間裡，蓋回去看不出接縫）。
- * have 是 heygen-coverage.json 記的已產段落。
+ * 出片前檢查：觀眾看得到講者的時間（動態還沒全亮的時候），是不是都有真的講者。
+ * have 是 heygen-coverage.json 記的已產段落。回傳要補產的段落，不缺就是空陣列。
+ *
+ * 只看「看得到的地方」，不拿 planParts 的段落直接比：那些段落含 0.5 秒接縫緩衝，還受最短秒數限制，
+ * 兩次轉字幕（MiniMax 音檔 vs 成品 heygen.mp4）差零點幾秒就會對不上。2026-12-29 差 0.33 秒，
+ * 缺的部分全被動態蓋住，卻把已經有的結尾 6 秒重產了一次。
+ * 真的有缺才補，而且補 planParts 的整段：兩端都在動態全亮的時間裡，蓋回去看不出接縫。
  */
-function missingParts(need, have) {
-  const tol = CONTAIN_TOLERANCE_SEC;
-  return need.filter((n) => !have.some((h) => h.start <= n.start + tol && h.end >= n.end - tol));
+function missingParts({ motions, times, audioEnd, toEndBy = 'flag' }, have) {
+  const spans = motionSpans(motions, times, audioEnd, { toEndBy });
+  const visible = complement(skipRanges(spans, audioEnd, { padSec: VISIBLE_MARGIN_SEC, minSec: 0 }), audioEnd);
+  const made = have
+    .map((h) => ({ start: h.start, end: h.end >= audioEnd - END_TOLERANCE_SEC ? audioEnd : h.end }))
+    .sort((a, b) => a.start - b.start);
+  const gaps = [];
+  for (const v of visible) {
+    let at = v.start;
+    for (const h of made) {
+      if (h.end <= at) continue;
+      if (h.start >= v.end) break;
+      if (h.start > at) gaps.push({ start: at, end: h.start });
+      at = h.end;
+      if (at >= v.end) break;
+    }
+    if (at < v.end) gaps.push({ start: at, end: v.end });
+  }
+  // 已產段落的秒數記到小數三位，差不到半格的不是真的缺
+  const real = gaps.filter((g) => g.end - g.start > 0.5 / FPS);
+  return planParts({ motions, times, audioEnd, toEndBy }).parts
+    .filter((p) => real.some((g) => g.start < p.end && g.end > p.start));
 }
 
 module.exports = {
@@ -152,7 +173,8 @@ module.exports = {
   SEAM_PAD_SEC,
   MIN_SKIP_SEC,
   MIN_PART_SEC,
-  CONTAIN_TOLERANCE_SEC,
+  VISIBLE_MARGIN_SEC,
+  END_TOLERANCE_SEC,
   resolveByCharIdx,
   motionSpans,
   skipRanges,
