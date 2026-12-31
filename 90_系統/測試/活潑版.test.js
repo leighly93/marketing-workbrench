@@ -236,6 +236,29 @@ test('積木驗證：整支最多 6 塊；回覆沒有 blocks 或壞掉回空陣
   assert.deepEqual(planner.parseBlocks('不是 JSON', { units }), []);
 });
 
+test('明日觀察：活潑版 2～4 件排成分列（rows），舊版排法不變；風格算進動態指紋', () => {
+  const { finishOutlook } = require(path.join(app, 'scripts/render-motion.js'));
+  const text = '明天有兩件事要注意。第一，美國CPI公布，如果高於預期，聯準會降息機率就會下降，科技股壓力很大。第二，台積電法說會。';
+  const times = [...text].map((_, k) => ({ start: k * 0.2, end: k * 0.2 + 0.2 }));
+  const range = { startCharIdx: 0, endCharIdx: text.length - 1, startSec: 0, endSec: text.length * 0.2 };
+  const planned = () => ({ template: 'outlook', when: '明天', items: [{ text: 'CPI公布', at: '美國CPI' }, { text: '台積電法說', at: '找不到的片段' }] });
+  const entry = { kind: 'outlook', markers: ['第一', '第二'], count: 2 };
+  const classic = finishOutlook(planned(), entry, range, { times, text }, text);
+  assert.equal(classic.layout, 'paged');
+  const lively = finishOutlook(planned(), entry, range, { times, text }, text, { lively: true });
+  assert.equal(lively.layout, 'rows');
+  assert.equal(lively.items[0].atSec, 1.2, '第一列最晚 1.2 秒出來，不讓畫面只有標題');
+  assert.equal(lively.items[1].atSec, classic.items[1].atSec);
+  // 只有 1 件 → 分列沒意義，照舊版
+  const one = finishOutlook({ template: 'outlook', items: [{ text: 'CPI公布', at: '美國CPI' }] }, { kind: 'outlook' }, range, { times, text }, text, { lively: true });
+  assert.notEqual(one.layout, 'rows');
+
+  const rm = fs.readFileSync(path.join(app, 'scripts/render-motion.js'), 'utf8');
+  assert.match(rm, /const sigRaw = LIVELY \? `\$\{raw\}\\nstyle=lively` : raw;/, '同一份參數換了風格不能沿用舊動態');
+  const card = fs.readFileSync(path.join(app, 'src/MotionClip/MotionClipComposition.tsx'), 'utf8');
+  assert.match(card, /plain=\{spec\.template === 'outlook' && spec\.layout === 'rows'\}/, '分列用素底，不畫斜向光暈');
+});
+
 /** 每個字 0.2 秒 */
 const 字幕 = (text, shift = 0) => ({
   text,

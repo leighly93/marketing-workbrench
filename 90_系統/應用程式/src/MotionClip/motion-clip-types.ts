@@ -170,13 +170,14 @@ export type OutlookItem = ListItem & {
  * layout 由產線決定（render-motion 的 finishOutlook），不交給 Claude：
  *   all    每項旁白都短 → 一二三同一個畫面，唸到哪一項它才進場（跟條列同一個樣子）
  *   paged  有一項講得長 → 一點一個畫面（重點＋一行說明），唸到下一點才換頁，上方有進度
+ *   rows   活潑版（2026-12-31）：全部同一個畫面分列，唸到哪列哪列亮並帶出說明，講完的打勾
  */
 export type OutlookSpec = Base & {
   template: 'outlook';
   /** 旁白講的時間：明天、下週…（最多 4 字） */
   when?: string;
   items: OutlookItem[];
-  layout?: 'all' | 'paged';
+  layout?: 'all' | 'paged' | 'rows';
 };
 
 export type MotionClipSpec =

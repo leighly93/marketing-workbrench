@@ -294,15 +294,22 @@ function heroFirst(spec) {
  *   ④ 一點一頁時，第一頁最晚 OUTLOOK_FIRST_SEC 秒就出來 —— 「明天要看三件事」這句講完前畫面只有標題太空。
  */
 const OUTLOOK_FIRST_SEC = 1.2;
-function finishOutlook(planned, entry, range, subs, phrase) {
+/** 這支是不是活潑版（public/video-style.txt 內容 lively，伺服器放的；見 parse-dapan-script.js） */
+function isLively() {
+  try { return fs.readFileSync(path.join(PUBLIC, 'video-style.txt'), 'utf-8').trim() === 'lively'; } catch (_) { return false; }
+}
+function finishOutlook(planned, entry, range, subs, phrase, { lively = false } = {}) {
   let spec = planned;
   const markers = Array.isArray(entry.markers) ? entry.markers : [];
   if (markers.length && markers.length === spec.items.length) {
     spec = { ...spec, items: spec.items.map((it, k) => ({ ...it, at: markers[k] })) };
   }
-  const layout = require('./outlook').outlookLayout(spec.items, phrase);
+  // 活潑版（2026-12-31 使用者：三件事做成 v5 那樣、「動態和顏色可以再少一點點」）：2～4 件一律同一個畫面分列，
+  // 講到哪一列哪一列亮、講完的打勾（畫面在 MotionClipComposition 的 OutlookRows）。件數不合照舊版排。
+  const n = spec.items.length;
+  const layout = lively && n >= 2 && n <= 4 ? 'rows' : require('./outlook').outlookLayout(spec.items, phrase);
   spec = resolveItemTimes({ ...spec, layout }, range, subs);
-  if (layout === 'paged' && spec.items.length && typeof spec.items[0].atSec === 'number') {
+  if ((layout === 'paged' || layout === 'rows') && spec.items.length && typeof spec.items[0].atSec === 'number') {
     const first = Math.min(spec.items[0].atSec, OUTLOOK_FIRST_SEC);
     spec = { ...spec, items: spec.items.map((it, k) => (k === 0 ? { ...it, atSec: Number(first.toFixed(3)) } : it)) };
   }
@@ -357,7 +364,10 @@ function main() {
     return;
   }
   const subs = loadSubtitles();
-  const signature = inputSignature(raw, subs);
+  // 風格算進指紋：同一份參數換了風格，明日觀察的排法不一樣，不能沿用
+  const LIVELY = isLively();
+  const sigRaw = LIVELY ? `${raw}\nstyle=lively` : raw;
+  const signature = inputSignature(sigRaw, subs);
   if (IF_CHANGED) {
     let prev = null;
     try { prev = fs.readFileSync(SIG_FILE, 'utf-8').trim(); } catch (_) {}
@@ -369,7 +379,7 @@ function main() {
     let before = null;
     try { before = JSON.parse(fs.readFileSync(TIMES_FILE, 'utf-8')); } catch (_) {}
     let now = null;
-    try { now = timingProbe(raw, entries, subs, heygenDurationSec()); } catch (_) {}
+    try { now = timingProbe(sigRaw, entries, subs, heygenDurationSec()); } catch (_) {}
     if (before && now && fs.existsSync(OUT_JSON) && timingClose(before, now)) {
       log(`ℹ️ 動態的參數沒變、每個字的秒數都差不到 ${TIMING_TOLERANCE_SEC} 秒，沿用提早做好的結果（不重跑）`);
       fs.writeFileSync(SIG_FILE, signature);
@@ -406,7 +416,7 @@ function main() {
       return;
     }
     const spec = planned.template === 'outlook'
-      ? finishOutlook(planned, entry, range, subs, phrase)
+      ? finishOutlook(planned, entry, range, subs, phrase, { lively: LIVELY })
       : resolveItemTimes(planned, range, subs);
     const kw = keywordOf(entry.keyword || phrase);
 
@@ -446,7 +456,7 @@ function main() {
   // 指紋放在陣列外面會讓渲染端的型別變複雜，所以塞進每一筆（渲染端忽略底線開頭的欄位）
   fs.writeFileSync(OUT_JSON, JSON.stringify(generated, null, 2) + '\n');
   fs.writeFileSync(SIG_FILE, signature);
-  try { fs.writeFileSync(TIMES_FILE, JSON.stringify(timingProbe(raw, entries, subs, heygenDurationSec())) + '\n'); } catch (_) { /* 記不了只是下次不能沿用 */ }
+  try { fs.writeFileSync(TIMES_FILE, JSON.stringify(timingProbe(sigRaw, entries, subs, heygenDurationSec())) + '\n'); } catch (_) { /* 記不了只是下次不能沿用 */ }
   log(`\n✅ 完成：${generated.length} 段動態，已寫入 ${path.relative(ROOT, OUT_JSON)}`);
 }
 

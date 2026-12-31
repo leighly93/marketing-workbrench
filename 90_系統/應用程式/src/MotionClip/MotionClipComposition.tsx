@@ -169,8 +169,10 @@ const Shell: React.FC<{
   safeTop?: number;
   safeBottom?: number;
   noTailFade?: boolean;
+  /** 素底：不畫斜向光暈與掃光（2026-12-31 使用者：「底色不要白線條」「動態和顏色可以再少一點點」；活潑版的明日觀察用） */
+  plain?: boolean;
 }> = ({ kicker, badge, title, foot, beats, showFoot, idle, children, safeTop, safeBottom,
-        noTailFade }) => {
+        noTailFade, plain }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames, width, height } = useVideoConfig();
   // 2026-09-17 使用者定案：直式與橫式各出一支，共用同一套佈局。
@@ -212,14 +214,16 @@ const Shell: React.FC<{
   return (
     <AbsoluteFill style={{ background: MC.bg, fontFamily: MC.font, opacity: fade }}>
       {/* 常駐光暈：鋪滿整張畫布，不是只有內容區 */}
-      <AbsoluteFill
-        style={{
-          background:
-            'linear-gradient(115deg, transparent 40%, rgba(110,200,255,0.13) 50%, transparent 60%)',
-        }}
-      />
+      {plain ? null : (
+        <AbsoluteFill
+          style={{
+            background:
+              'linear-gradient(115deg, transparent 40%, rgba(110,200,255,0.13) 50%, transparent 60%)',
+          }}
+        />
+      )}
       {/* 長片（>10 秒）才加的 idle：一道光緩慢掃過，避免動畫跑完剩下一大段定格 */}
-      {idle ? (
+      {idle && !plain ? (
         <AbsoluteFill
           style={{
             background:
@@ -840,7 +844,65 @@ const OutlookCard: React.FC<{ spec: OutlookSpec; beats: number[] }> = ({ spec, b
   if (spec.layout === 'all') {
     return <Bullets spec={{ template: 'list', items: spec.items }} beats={beats} />;
   }
+  if (spec.layout === 'rows') return <OutlookRows spec={spec} beats={beats} />;
   return <OutlookPages spec={spec} beats={beats} />;
+};
+
+/**
+ * 活潑版的分列（2026-12-31 使用者：做成 v5 那樣，但「動態和顏色可以再少一點點」）：
+ * 全部同一個畫面，唸到第 k 列它才淡入、變成目前這列（左邊一條黃線＋說明）；講完的列變淡、編號換成勾。
+ * 只用白與黃兩色；只有淡入淡出與說明展開，沒有滑動、彈跳、進度格。
+ */
+const OutlookRows: React.FC<{ spec: OutlookSpec; beats: number[] }> = ({ spec, beats }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const items = spec.items.slice(0, 4);
+  const n = items.length;
+  const starts = items.map((it, i) => itemAt(it, beats[2 + i] ?? 0, fps));
+  const FADE = 0.35 * fps;
+  const cl = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
+  const BADGE = 96;
+  // 文字可用寬：設計寬 1080 − 左右 pad − 列的左右 padding(30×2) − 黃線(8) − 編號與間距
+  const avail = 1080 - MC.pad * 2 - 68 - 8 - BADGE - 28;
+  const textFont = fitFontSize(avail, items.map((i) => i.text), 80, 88);
+  const noteFont = fitFontSize(avail, items.map((i) => i.note ?? ''), 52, 52);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: n >= 4 ? 16 : 32, marginTop: n >= 4 ? 0 : 24 }}>
+      {items.map((it, i) => {
+        const shown = interpolate(frame, [starts[i], starts[i] + FADE], [0, 1], cl);
+        // 下一列開始唸 → 這列退成「講完」
+        const done = i + 1 < n ? interpolate(frame, [starts[i + 1], starts[i + 1] + FADE], [0, 1], cl) : 0;
+        const active = shown * (1 - done);
+        return (
+          <div key={i} style={{
+            opacity: shown * (1 - done * 0.45), display: 'flex', gap: 28, alignItems: 'flex-start',
+            padding: n >= 4 ? '20px 34px' : '30px 34px', borderRadius: 22, borderLeft: `8px solid rgba(255,216,77,${active})`,
+            background: `rgba(255,255,255,${0.07 * active})`,
+          }}>
+            <div style={{
+              flex: 'none', width: BADGE, height: BADGE, borderRadius: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 52, fontWeight: 900, border: `3px solid ${MC.yellow}`,
+              background: `rgba(255,216,77,${active})`, color: done > 0.5 ? MC.yellow : '#0e2f6e',
+            }}>
+              {done > 0.5 ? '✓' : i + 1}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: textFont, fontWeight: 900, color: MC.white, lineHeight: `${BADGE}px`, letterSpacing: -1, whiteSpace: 'nowrap' }}>
+                {it.text}
+              </div>
+              {it.note ? (
+                <div style={{ overflow: 'hidden', maxHeight: active * noteFont * 3, opacity: active }}>
+                  <div style={{ fontSize: noteFont, fontWeight: 700, color: '#d8e6ff', lineHeight: 1.35, paddingTop: 10 }}>
+                    {it.note}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 };
 
 /** 一點一個畫面：唸到第 k 點時第 k 頁從右邊滑進來、上一頁往左淡出；上方的進度格跟著亮。 */
@@ -981,6 +1043,7 @@ export const MotionClip: React.FC<{
       safeTop={safeTop}
       safeBottom={safeBottom}
       noTailFade={noTailFade}
+      plain={spec.template === 'outlook' && spec.layout === 'rows'}
     >
       {spec.template === 'contrast' ? <Contrast spec={spec} beats={beats} /> : null}
       {spec.template === 'list' ? <Bullets spec={spec} beats={beats} /> : null}
