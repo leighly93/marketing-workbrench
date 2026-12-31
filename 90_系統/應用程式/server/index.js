@@ -436,6 +436,7 @@ function clearWorkspaceInputs() {
   //       檔案不在的話 Remotion 連 bundle 都過不了，render-motion 一開跑就炸。
   try { fs.writeFileSync(path.join(ROOT, MOTION_FILE), '[]\n'); } catch (_) {}
   rmrf(path.join(ROOT, MOTION_SIG_FILE));   // 指紋檔沒有人 import，刪掉即可
+  rmrf(path.join(ROOT, 'src/MotionClip/motion-times.generated.json'));   // 同上：時間對照（2026-12-31）
   // ⚠️ video-meta 同理（2026-12-14）：清成佔位，不刪 —— timeline.ts 與各 composition 靜態 import 它。
   //    佔位要跟 環境/init.js 的空結構同形（不能是 {}）：tsc 照 JSON 內容推型別，
   //    {} 會讓 videoMeta.heygenDurationSec 型別錯誤、npm run verify 跟著失敗。
@@ -459,6 +460,7 @@ function clearWorkspaceInputs() {
   rmrf(path.join(pub, 'claude-title.txt'));   // 2026-12-15 以前的格式（只有白黃兩段）
   rmrf(path.join(pub, 'claude-title.json'));
   rmrf(path.join(pub, 'claude-facts.json'));
+  rmrf(path.join(pub, 'claude-blocks.json'));   // 活潑版的動態積木（2026-12-31）：別支的留著會放上不相干的數字
   // 截圖原始檔名（2026-11-16 檔名提示）：別支的對照表留著，會把同名 shotN 配到不相干的句子
   rmrf(path.join(pub, SHOT_NAMES_FILE));
   // 「照修正重新出片」鎖住的段落（2026-11-17）：別支的留著會把不相干的圖硬塞進這支
@@ -986,6 +988,13 @@ function motionEntriesFor(job) {
 
 /** 重新出片時寫給 Claude 的指示（只影響那一支），放在工作 input/，跟著素材進 public/ */
 const CLAUDE_NOTE_FILE = 'claude-note.txt';
+/**
+ * 大盤小報的剪輯風格（2026-12-31）：預設舊版，重新出片可以選活潑版（還在試，使用者看過第一階段覺得沒有比較好）。
+ * 選活潑版時放 input/video-style.txt（內容 lively），跟素材一起進 public/，parse-dapan-script.js 讀它寫進 video-meta.json.style。
+ * 檔名不能用 dapan- 開頭：那個前綴不會在兩支工作之間清掉，會漏到下一支。
+ */
+const VIDEO_STYLE_FILE = 'video-style.txt';
+const normalizeStyle = (v) => (v === 'lively' ? 'lively' : 'classic');
 /** 「照修正重新出片」：上一支檢查配圖時人改過的段落，鎖住照人的（claude-shot-plan.js 的 --fixed） */
 const CLAUDE_FIXED_FILE = 'claude-fixed.json';
 // 分段產講者（2026-12-14）：heygen.mp4 哪幾段是真的講者（run.js 寫在 public/）。
@@ -3234,6 +3243,8 @@ const server = http.createServer(async (req, res) => {
         emotion: normalizeEmotion(body.emotion),
         brand: body.brand ? String(body.brand) : null,
         autoApprove: !!body.autoApprove,
+        // 大盤小報新工作一律舊版（2026-12-31）；要試活潑版在成品頁「重新出片」選
+        ...(body.template === 'dapan' ? { style: 'classic' } : {}),
       };
       // 共用詞庫在這裡就併進 script.txt —— 之後整條 pipeline 都不知道有這回事，
       // 而且這支工作的 script.txt 永遠留著「當時實際套了哪些規則」。
@@ -3453,6 +3464,12 @@ const server = http.createServer(async (req, res) => {
       rmrf(jobPath(job.id, 'input', CLAUDE_NOTE_FILE));
       if (claudeNote) fs.writeFileSync(jobPath(job.id, 'input', CLAUDE_NOTE_FILE), claudeNote + '\n');
       job.claudeNote = claudeNote || null;
+      // 剪輯風格：這次有選就照選的，沒選照來源那支；來源沒記（功能上線前的工作）＝舊版
+      rmrf(jobPath(job.id, 'input', VIDEO_STYLE_FILE));
+      if (job.template === 'dapan') {
+        job.style = normalizeStyle(redoBody.style != null ? redoBody.style : src.style);
+        if (job.style === 'lively') fs.writeFileSync(jobPath(job.id, 'input', VIDEO_STYLE_FILE), 'lively\n');
+      }
       rmrf(jobPath(job.id, 'input', CLAUDE_FIXED_FILE));
       const hasFixed = claudeFixed && (claudeFixed.fixed.length || claudeFixed.hints.length || claudeFixed.noShot.length);
       if (hasFixed) fs.writeFileSync(jobPath(job.id, 'input', CLAUDE_FIXED_FILE), JSON.stringify(claudeFixed, null, 2) + '\n');

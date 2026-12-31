@@ -223,6 +223,8 @@ export type SerifSubtitlesProps = {
   alwaysPill?: boolean;
   /** alwaysPill 關閉時，只有這些時間區間（秒）墊黑底（截圖段） */
   pillRanges?: { startSec: number; endSec: number }[];
+  /** 這些時間範圍內的字幕不出（活潑版：畫面上已經有同一句字的橫幅時，2026-12-31 使用者） */
+  hideRanges?: { startSec: number; endSec: number }[];
   /** 預覽用：沒有重點詞標記時，用文字指定重點詞（顏色與底線照一樣的自動規則） */
   previewKeywords?: string[];
 };
@@ -235,6 +237,7 @@ export const SerifSubtitles: React.FC<SerifSubtitlesProps> = ({
   minFontSize = 50,
   alwaysPill = false,
   pillRanges = [],
+  hideRanges = [],
   previewKeywords = NO_KEYWORDS,
 }) => {
   useSerifFont();
@@ -264,6 +267,7 @@ export const SerifSubtitles: React.FC<SerifSubtitlesProps> = ({
           Math.min(fontSize, Math.floor(usable / Math.max(1, visualLength(p.text)))),
         );
         const mid = (p.start + p.end) / 2;
+        if (hideRanges.some((r) => mid >= r.startSec && mid < r.endSec)) return null;
         const pill = alwaysPill || pillRanges.some((r) => mid >= r.startSec && mid < r.endSec);
         return (
           <Sequence key={`serif-sub-${i}`} from={from} durationInFrames={duration}>

@@ -59,4 +59,20 @@ if (missing.length) {
   process.exit(1);
 }
 
+// 活潑版音效（2026-12-31）：**有才用、沒有就不出聲**，缺檔不算錯。
+// 放在 共用素材/大盤小報/音效/（不進 Git：音效來源的授權沒確認過能不能公開放，各台機器自己放）。
+// 這支沒有的檔要把 public/ 裡上一次留下的刪掉，不然 parse-dapan-script.js 會以為還有。
+const SFX_MAP = { "card-in.wav": "dapan-sfx-card-in.wav" };
+for (const [srcName, destName] of Object.entries(SFX_MAP)) {
+  const srcPath = path.join(SRC_DIR, "音效", srcName);
+  const destPath = path.join(PUBLIC_DIR, destName);
+  if (fs.existsSync(srcPath) && fs.statSync(srcPath).size > 0) {
+    fs.copyFileSync(srcPath, destPath);
+    console.log(`  ✓ 共用素材/大盤小報/音效/${srcName}  →  public/${destName}`);
+    count++;
+  } else {
+    try { fs.unlinkSync(destPath); } catch (_) { /* 本來就沒有 */ }
+  }
+}
+
 console.log(`✅ 大盤小報套版素材已複製（共 ${count} 項）`);

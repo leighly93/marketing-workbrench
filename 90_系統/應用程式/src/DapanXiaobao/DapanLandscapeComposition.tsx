@@ -27,6 +27,7 @@ import { MOTION_RUNS } from '../MotionClip/motion-timeline';
 import videoMeta from '../video-meta.json';
 import { SerifSubtitles } from './SerifSubtitles';
 import { AppCardShots } from './AppCardShots';
+import { LivelyBlocks, timeBlocks, type LivelyBlock } from './LivelyBlocks';
 import { FactCards, type FactCard } from './FactCards';
 import { layoutTitle, TITLE_LINE_HEIGHT } from './title-layout';
 
@@ -109,13 +110,24 @@ export type DapanLandscapeProps = {
    * 'focus' ＝ 舊的整張截圖捲動加黃框（ShotFocusImage），保留給比對用。
    */
   shotStyle?: 'card' | 'focus';
+  /**
+   * 剪輯風格（2026-12-31 使用者定案，規則見 02_影片模板/大盤小報/活潑版基準.md）：
+   * 'lively' ＝ 活潑版（新工作預設，由 parse-dapan-script.js 寫進 video-meta.json.style）；
+   * 'classic' ＝ 原本的樣子。沒給就讀 video-meta.json；那裡也沒有（舊快照）＝ classic，舊工作不會自己變樣。
+   */
+  editStyle?: 'lively' | 'classic';
 };
 
 export const DapanLandscapeComposition: React.FC<DapanLandscapeProps> = ({
   subtitleStyle = 'serif',
   previewKeywords,
   shotStyle = 'card',
+  editStyle,
 }) => {
+  const lively = (editStyle ?? (videoMeta as any).style) === 'lively';
+  // 活潑版的動態積木（見 LivelyBlocks.tsx）：只放在沒有截圖、沒有動態小影片的句子
+  const blockers = [...DAPAN_SHOTS, ...MOTION_RUNS];
+  const blocks = lively ? timeBlocks(((videoMeta as any).blocks ?? []) as LivelyBlock[], blockers) : [];
   const totalFrames = secToFrame(DAPAN_LANDSCAPE_DURATION_SEC);
 
   return (
@@ -199,6 +211,8 @@ export const DapanLandscapeComposition: React.FC<DapanLandscapeProps> = ({
         centerX={PANEL_LEFT_X / 2}
       />
 
+      {lively ? <LivelyBlocks blocks={((videoMeta as any).blocks ?? []) as LivelyBlock[]} blockers={blockers} /> : null}
+
       {/* 字幕改放到最上層（面板/日期/標題之後）並靠左 —— 見下方 LandscapeTitleCard 之後 */}
 
       {/* 常駐右側品牌面板（整片，左側透明、右側不透明）。橫式全程都在，不是只有開場。 */}
@@ -234,6 +248,7 @@ export const DapanLandscapeComposition: React.FC<DapanLandscapeProps> = ({
           regionRight={PANEL_LEFT_X}
           bottom={72}
           alwaysPill
+          hideRanges={blocks.filter((b) => b.kind === 'banner')}
           previewKeywords={previewKeywords}
         />
       ) : (
@@ -249,6 +264,16 @@ export const DapanLandscapeComposition: React.FC<DapanLandscapeProps> = ({
           textStyle={{ fontSize: 52, maxWidth: PANEL_LEFT_X - 180, textAlign: 'left' }}
         />
       )}
+
+      {/* 活潑版音效：動態積木進場時一聲很輕的刷聲。整支最多 SFX_MAX 個、彼此至少隔 SFX_GAP_SEC，
+          音量小（使用者：「整體音效有一點吵」）。檔案沒登記（video-meta.json.sfx.cardIn）就不播。 */}
+      {lively && (videoMeta as any).sfx?.cardIn
+        ? sfxTimes(blocks.map((b) => b.startSec)).map((sec) => (
+          <Sequence key={`sfx-${sec}`} from={Math.max(0, secToFrame(sec) - 2)} durationInFrames={VIDEO_FPS * 2}>
+            <Audio src={staticFile('dapan-sfx-card-in.wav')} volume={0.3} />
+          </Sequence>
+        ))
+        : null}
 
       {/* BGM：跨整支影片墊底，頭尾淡入淡出（與直式同一支 dapan-bgm.wav） */}
       {/* loop：BGM 比影片短時自動從頭接著播，鋪滿整支（2026-08-21 焦點股踩到：
@@ -272,7 +297,18 @@ export const DapanLandscapeComposition: React.FC<DapanLandscapeProps> = ({
   );
 };
 
-/** 截圖段全螢幕圖片（橫式：擺在左側講者可見區、淡入淡出） */
+const SFX_MAX = 7;
+const SFX_GAP_SEC = 6;
+/** 音效落點：照時間排，離上一個不到 SFX_GAP_SEC 的跳過，最多 SFX_MAX 個 */
+export function sfxTimes(starts: number[]): number[] {
+  const out: number[] = [];
+  for (const s of [...starts].sort((a, b) => a - b)) {
+    if (out.length >= SFX_MAX) break;
+    if (!out.length || s - out[out.length - 1] >= SFX_GAP_SEC) out.push(s);
+  }
+  return out;
+}
+
 
 
 // 日期牌：讀 video-meta.json.headerDate（MMDD），擺在右側面板的藍色槽內。

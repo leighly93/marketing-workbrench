@@ -158,5 +158,28 @@ try {
 meta.factCards = factCards;
 if (factCards.length) console.log(`🧾 補充字卡 ${factCards.length} 張：${factCards.map((f) => f.items.map((it) => `${it.label} ${it.value}`).join('｜')).join('；')}`);
 
+// ─── 剪輯風格（2026-12-31）：預設舊版；重新出片選「活潑版」時伺服器會放 public/video-style.txt（內容 lively）───
+// 每支都要重寫，不然會帶到上一支的設定。畫面端讀 video-meta.json.style（DapanLandscapeComposition.tsx）。
+{
+  let want = '';
+  try { want = fs.readFileSync(path.join(ROOT, 'public', 'video-style.txt'), 'utf-8').trim(); } catch (_) { /* 沒指定 */ }
+  meta.style = want === 'lively' ? 'lively' : 'classic';
+  console.log(`🎬 剪輯風格：${meta.style === 'lively' ? '活潑版' : '舊版'}`);
+}
+// 活潑版音效：public/ 裡真的有檔才登記（use-dapan-assets.js 有才複製），畫面端只播登記過的
+meta.sfx = { cardIn: fs.existsSync(path.join(ROOT, 'public', 'dapan-sfx-card-in.wav')) };
+// 活潑版的動態積木：Claude 排配圖寫的 public/claude-blocks.json。每支都要重寫（舊版或沒有就清成 []），不然會帶到上一支的
+{
+  let blocks = [];
+  if (meta.style === 'lively') {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'claude-blocks.json'), 'utf-8'));
+      if (Array.isArray(raw)) blocks = raw;
+    } catch (_) { /* 沒有積木 */ }
+  }
+  meta.blocks = blocks;
+  if (blocks.length) console.log(`🧩 動態積木 ${blocks.length} 塊：${blocks.map((b) => b.kind).join('、')}`);
+}
+
 fs.writeFileSync(VIDEO_META_PATH, JSON.stringify(meta, null, 2));
 console.log(`✅ 日期已寫入 video-meta.json.headerDate：${headerDate}`);

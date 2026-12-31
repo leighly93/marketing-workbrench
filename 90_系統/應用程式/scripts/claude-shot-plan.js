@@ -46,6 +46,9 @@ const PUBLIC = arg('public', 'public');
 const OUT = arg('out', 'public/claude-annotations.json');
 const MOTION_OUT = arg('motion-out', 'public/claude-motion.json');
 const FACTS_OUT = arg('facts-out', 'public/claude-facts.json');
+// 活潑版的動態積木（2026-12-31）：只有這支選了活潑版（public/video-style.txt 內容 lively）才請 Claude 排
+const BLOCKS_OUT = arg('blocks-out', 'public/claude-blocks.json');
+const LIVELY = (() => { try { return fs.readFileSync(arg('style', 'public/video-style.txt'), 'utf-8').trim() === 'lively'; } catch (_) { return false; } })();
 const SHOT_NAMES = arg('shot-names', 'public/shot-names.json');
 // 以前排錯的教訓來源（修正紀錄）；測試用 --lessons= 指到合成檔
 const LESSONS_FILE = (() => {
@@ -85,6 +88,7 @@ function main() {
   try { fs.unlinkSync(OUT); } catch (_) {}
   try { fs.unlinkSync(MOTION_OUT); } catch (_) {}
   try { fs.unlinkSync(FACTS_OUT); } catch (_) {}
+  try { fs.unlinkSync(BLOCKS_OUT); } catch (_) {}
   if (!engine.enabled()) done('Claude 排配圖：已關閉（CELL_PICKER=off），照舊用人工標注');
 
   let units = [];
@@ -196,7 +200,7 @@ function main() {
   const lessonRows = LESSONS.read(LESSONS_FILE);
   const planLessons = LESSONS.planLessons(lessonRows, require('./app-pages').pageName);
   if (planLessons.length) console.log(`（附上 ${planLessons.length} 筆以前排錯的紀錄給 Claude 參考）`);
-  const plan = engine.planAssignments({ units, images, note: NOTE, outlook, lessons: planLessons });
+  const plan = engine.planAssignments({ units, images, note: NOTE, outlook, lessons: planLessons, blocks: LIVELY });
   if (plan.status !== 'planned') doneWithOutlook(`Claude 排配圖：第一步失敗（${plan.error || plan.status}），照舊用人工標注`);
   if (plan.retried) console.log('（第一步第一次的回覆格式壞掉、解析不了，已自動重問一次）');
   for (const d of plan.dropped || []) console.log(`（${d.src} 原本配在字 ${d.startCharIdx}–${d.endCharIdx}，落在結尾明日觀察動畫裡，拿掉）`);
@@ -298,7 +302,10 @@ function main() {
   shots.push(...finalShots);
 
   // 補充字卡：避開最終的截圖段（已延到句尾）與動態段
-  const facts = planner.parseFacts(plan.reply || '', { units, taken: shots.concat(plan.motions || []) });
+  // 動態積木（活潑版）先排，補充字卡再避開它
+  const blocks = LIVELY ? planner.parseBlocks(plan.reply || '', { units, taken: shots.concat(plan.motions || []) }) : [];
+  if (blocks.length) fs.writeFileSync(BLOCKS_OUT, JSON.stringify(blocks, null, 2) + '\n');
+  const facts = planner.parseFacts(plan.reply || '', { units, taken: shots.concat(plan.motions || [], blocks) });
   if (facts.length) fs.writeFileSync(FACTS_OUT, JSON.stringify(facts, null, 2) + '\n');
   fs.writeFileSync(OUT, JSON.stringify({ by: 'claude', at: new Date().toISOString(), shots }, null, 2));
   const lines = shots.map((s) => `   ${s.src}「${s.title}」字 ${s.startCharIdx}–${s.endCharIdx}${s.cell ? '' : '（不框）'}`);
@@ -308,6 +315,7 @@ function main() {
   if (habited) console.log(`（${habited} 張卡片附上了以前的框法：同一種畫面剪輯師框了什麼）`);
   if (exampled) console.log(`（${exampled} 張卡片附上了人工示範：同一種頁面以前剪輯師怎麼裁、怎麼框）`);
   if (lessoned) console.log(`（${lessoned} 張卡片附上了以前框錯被改過的紀錄：同一種頁面）`);
+  if (LIVELY) console.log(`（活潑版：${blocks.length} 塊動態積木${blocks.length ? '：' + blocks.map((b) => b.kind).join('、') : ''}）`);
   const flines = facts.map((f) => `   字卡 字 ${f.startCharIdx}–${f.endCharIdx}：${f.items.map((it) => `${it.label} ${it.value}`).join('｜')}`);
   done(`Claude 排配圖：${plan.segments.length} 張卡片、${shots.length} 段金框位置（${boxed} 段有框）、`
     + `${(plan.motions || []).length} 段動態、${facts.length} 張補充字卡 → ${path.relative(ROOT, OUT)}\n${lines.concat(mlines, flines).join('\n')}`);

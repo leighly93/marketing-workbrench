@@ -35,7 +35,7 @@ function motionWindows(units) {
  *            有的話那幾句固定做成明日觀察動畫（2026-11-16），Claude 只挑開頭那段動態。
  *   images[].hint  檔名提示（shot-name-hints.js）：{ from, to } 同上，那張圖一定配那幾句。
  */
-function buildPrompt({ units, images, note = '', outlook = null, lessons = [] }) {
+function buildPrompt({ units, images, note = '', outlook = null, lessons = [], blocks = false }) {
   const win = motionWindows(units);
   const range = (list) => (list.length ? `U${list[0].i}～U${list[list.length - 1].i}` : '（無）');
   const span = (r) => (r.from === r.to ? `U${units[r.from].i}` : `U${units[r.from].i}～U${units[r.to].i}`);
@@ -79,6 +79,7 @@ function buildPrompt({ units, images, note = '', outlook = null, lessons = [] })
     '8. 每張 1～2 項，每項 label 是主詞（2～6 字，例「外資賣超」「上漲家數」），value 是數字加單位（例「816億」「3.6倍」「-5.4%」），**數字一定要照旁白原文**，不能自己算或換單位。',
     '9. tone：漲、買超、增加 → "up"（紅）；跌、賣超、減少、虧損 → "down"（綠）；其他 → "gold"。from／to 指出那句話的子句範圍（1～3 句）。',
     '',
+    ...(blocks ? blockPromptLines() : []),
     // 以前排錯被人改過的（2026-11-17 第三階段，scripts/claude-lessons.js）
     ...(lessons.length ? [require('./claude-lessons').planLessonsText(lessons), ''] : []),
     ...(note ? [
@@ -89,7 +90,8 @@ function buildPrompt({ units, images, note = '', outlook = null, lessons = [] })
     `只輸出 JSON：{"segments":[{"image":${JSON.stringify((images[0] && images[0].file) || 'shot1.png')},"from":"U3","to":"U4","title":"加權指數","why":"一句話"}],`
       + (outlook ? '"motions":[{"from":"U0","to":"U2","why":"開頭"}],'
         : '"motions":[{"from":"U0","to":"U2","why":"開頭"},{"from":"U40","to":"U43","why":"結尾總結"}],')
-      + '"facts":[{"from":"U20","to":"U21","items":[{"label":"外資賣超","value":"816億","tone":"down"},{"label":"投信買超","value":"88.7億","tone":"up"}]}]}',
+      + '"facts":[{"from":"U20","to":"U21","items":[{"label":"外資賣超","value":"816億","tone":"down"},{"label":"投信買超","value":"88.7億","tone":"up"}]}]'
+      + (blocks ? ',"blocks":[{"kind":"tug","from":"U12","to":"U13","left":{"label":"上漲","value":"620檔","tone":"up"},"right":{"label":"下跌","value":"1,050檔","tone":"down"}}]}' : '}'),
   ].join('\n');
 }
 
@@ -331,6 +333,159 @@ function parseFacts(text, { units, taken = [] }) {
 }
 
 /**
+ * 活潑版的動態積木（2026-12-31，畫面在 src/DapanXiaobao/LivelyBlocks.tsx，規則見 02_影片模板/大盤小報/活潑版基準.md）。
+ * 講者畫面下半部的深色面板，只放在沒配截圖、也不在動態卡片裡的句子。六種：
+ *   stat     一個大數字＋小標，可加一個章      { label, value, tone, tag? }
+ *   tug      兩個數字拉鋸（上漲／下跌家數）    { left:{label,value,tone}, right:{...} }
+ *   compare  兩列對比條                        { rows:[{label,value,tone}×2] }
+ *   streak   連續方塊（連四買、轉賣）          { label, runs:[{text,count,tone}], result?:{label,value,tone} }
+ *   banner   段落橫幅                          { text }
+ *   stamps   2～3 個名稱各蓋一個章            { title?, names:[...], stamp, tone }
+ * 小元件（2026-12-31 使用者：「加標籤、章這類小元件」；貼在講者畫面上、不是面板，另計 BLOCK_SMALL_MAX 個）：
+ *   chip     小標籤，可帶一個重點詞            { text, value?, tone }
+ *   stamp    一句結論蓋章                      { text, tone }
+ */
+const BLOCK_MAX = 6;
+const BLOCK_SMALL_MAX = 6;
+const SMALL_KINDS = ['chip', 'stamp'];
+function blockPromptLines() {
+  return [
+    '另外選「動態積木」（講者畫面下半部的動畫面板，比補充字卡大、更有畫面感）：',
+    `B1. 只放在**沒有配截圖、也不在動態卡片裡**的子句，每塊 1～3 個連續子句；整支 0～${BLOCK_MAX} 塊，彼此不重疊。同一句話放了積木就不要再放補充字卡。`,
+    'B2. 有適合的句子才放，寧少勿多。六種 kind，挑最貼切的：',
+    '    "stat"：一個重點數字。{"label":"成交量","value":"5,820億","tone":"up","tag":"近一個月最大"}（tag 可省略，要是旁白裡的原話）',
+    '    "tug"：兩個相對的數字比大小（上漲／下跌家數、買超／賣超）。{"left":{"label":"上漲","value":"620檔","tone":"up"},"right":{"label":"下跌","value":"1,050檔","tone":"down"}}',
+    '    "compare"：兩個數字的落差（大盤 vs 扣掉某檔、今天 vs 昨天）；其中一個可以是前面旁白講過的數字。{"rows":[{"label":"加權指數","value":"-1.2%","tone":"down"},{"label":"櫃買指數","value":"-2.6%","tone":"down"}]}，要強調的放第二列',
+    '    "streak"：連續幾天同方向後反轉。{"label":"投信買賣超","runs":[{"text":"賣","count":3,"tone":"down"},{"text":"買","count":1,"tone":"up"}],"result":{"label":"轉為買超","value":"52億","tone":"up"}}（text 一個字；count 要是旁白講的天數）',
+    '    "banner"：換話題的那一句（例「接著看籌碼面」）。{"text":"接著看籌碼面！"}，4～10 個字，**照旁白原文**，只能加減標點；只配 1 個子句，整支最多 2 個',
+    '    "stamps"：旁白連續點名 2～3 檔個股或族群、而且沒有截圖。{"title":"航運股","names":["長榮","陽明"],"stamp":"大漲","tone":"up"}，names 與 stamp 都要是旁白裡的原話',
+    `    另外有兩種「小元件」（貼在講者身上的小字，不是面板；跟上面六種分開算，整支 0～${BLOCK_SMALL_MAX} 個，一樣不能跟截圖、動態、其他積木重疊，每個配 1～2 個子句）：`,
+    '    "chip"：小標籤，點出這句在講什麼。{"text":"昨晚美股","value":"收黑","tone":"down"}（text 2～8 個字；value 可省略、1～8 個字，是這句的重點詞或數字；兩者都要是旁白裡的原話）',
+    '    "stamp"：一句結論蓋章（站上、跌破、創高、沒跟上這類判斷句）。{"text":"站回 21,000","tone":"up"}，3～10 個字，**照旁白原文**，只能加減標點空白',
+    '    小元件適合放在面板與截圖之間的空檔，讓畫面不要一直只有講者；但一句話只是過場、沒有重點詞就不要放。',
+    '    （以上範例的數字與名稱都是假的，只示範格式，**不要照抄**。）',
+    'B3. **所有數字一定要照旁白原文**，不能自己算、不能換單位、不能補旁白沒講的數字；label 2～8 個字。',
+    'B4. tone 同補充字卡：漲、買超、增加 → "up"；跌、賣超、減少、萎縮 → "down"；其他 → "gold"。',
+    '',
+  ];
+}
+
+const CN_NUM = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+/**
+ * 解析並驗證動態積木。驗證不過的那一塊直接丟掉（財經影片放錯數字比少一塊嚴重）：
+ *   子句要存在、最多 3 句（banner 1 句）；不能跟 taken（截圖段＋動態段）或彼此重疊；
+ *   value 裡的每個數字（去逗號）都要出現在那幾句旁白裡（compare 例外：兩列都要是整支旁白講過的，至少一列在這幾句）；banner／names／stamp／tag 要是旁白裡的原話（不計標點空白）；
+ *   streak 的 count 大於 1 時，那個數字（阿拉伯或中文）要出現在旁白裡。
+ * 整支面板最多 BLOCK_MAX 塊、banner 最多 2 個、小元件（chip／stamp）另計最多 BLOCK_SMALL_MAX 個。回傳 [{ kind, startCharIdx, endCharIdx, ... }]，照字元位置排序。
+ */
+function parseBlocks(text, { units, taken = [] }) {
+  const o = lastJsonObject(text);
+  if (!o || !Array.isArray(o.blocks)) return [];
+  const order = new Map(units.map((u, k) => [`U${u.i}`, k]));
+  const busy = taken.map((t) => [t.startCharIdx, t.endCharIdx]);
+  const overlaps = (a, b) => busy.some(([x, y]) => !(b < x || a > y));
+  const digits = (str) => String(str).replace(/[,，\s]/g, '');
+  const plain = (str) => String(str).replace(/[\s，,。、！!？?：:；;「」『』（）()…—\-+＋%％]/g, '');
+  const len = (str) => [...String(str)].length;
+  const tone = (t) => (FACT_TONES.includes(t) ? t : 'gold');
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const saidAll = digits(units.map((u) => u.text).join(''));
+
+  const cands = o.blocks.map((b) => {
+    if (!b || !order.has(String(b.from))) return null;
+    let a = order.get(String(b.from));
+    let z = order.has(String(b.to)) ? order.get(String(b.to)) : a;
+    if (a > z) [a, z] = [z, a];
+    if (z - a > (b.kind === 'banner' ? 0 : SMALL_KINDS.includes(b.kind) ? 1 : 2)) return null;
+    const saidRaw = units.slice(a, z + 1).map((u) => u.text).join('');
+    const said = digits(saidRaw);
+    const saidPlain = plain(saidRaw);
+    const numsIn = (value, where) => {
+      const nums = String(value).match(/\d[\d,]*(?:\.\d+)?/g) || [];
+      return nums.length > 0 && nums.every((n) => where.includes(digits(n)));
+    };
+    const numsOk = (value) => numsIn(value, said);
+    const spoken = (s, min, max) => len(s) >= min && len(s) <= max && plain(s).length > 0 && saidPlain.includes(plain(s));
+    const val = (v, maxLabel = 8, where = said) => {
+      const label = str(v && v.label); const value = str(v && v.value);
+      if (len(label) < 2 || len(label) > maxLabel || !value || len(value) > 10 || !numsIn(value, where)) return null;
+      return { label, value, tone: tone(v.tone) };
+    };
+    const base = { startCharIdx: units[a].startCharIdx, endCharIdx: units[z].endCharIdx };
+    if (base.startCharIdx == null || base.endCharIdx == null) return null;
+    switch (b.kind) {
+      case 'stat': {
+        const v = val(b);
+        if (!v) return null;
+        const tag = str(b.tag);
+        return { kind: 'stat', ...base, ...v, ...(tag && spoken(tag, 2, 8) ? { tag } : {}) };
+      }
+      case 'tug': {
+        const l = val(b.left, 6); const r = val(b.right, 6);
+        return l && r ? { kind: 'tug', ...base, left: l, right: r } : null;
+      }
+      case 'compare': {
+        // 對比的另一個數字常常是前面講過的（例：開頭講「漲幅0.78%」，後面才講「扣掉台積電只漲0.1%」，
+        // 2026-12-31 實排）：兩列的數字都要是這支旁白講過的原文，而且至少一列就在這幾句裡。
+        const list = (Array.isArray(b.rows) ? b.rows : []).slice(0, 2);
+        const rows = list.map((r) => val(r, 8, saidAll));
+        if (rows.length !== 2 || !rows.every(Boolean) || !list.some((r) => numsOk(str(r && r.value)))) return null;
+        return { kind: 'compare', ...base, rows };
+      }
+      case 'streak': {
+        const label = str(b.label);
+        const runs = (Array.isArray(b.runs) ? b.runs : []).slice(0, 3).map((r) => {
+          const t = str(r && r.text); const n = Number(r && r.count);
+          if (len(t) !== 1 || !Number.isInteger(n) || n < 1 || n > 8) return null;
+          const said1 = n === 1 || said.includes(String(n)) || Object.entries(CN_NUM).some(([c, v]) => v === n && saidRaw.includes(c));
+          return said1 ? { text: t, count: n, tone: tone(r.tone) } : null;
+        });
+        if (len(label) < 2 || len(label) > 8 || runs.length < 2 || runs.some((r) => !r)) return null;
+        if (runs.reduce((s, r) => s + r.count, 0) > 8 || !runs.some((r) => r.count > 1)) return null;
+        const result = b.result ? val(b.result) : null;
+        return { kind: 'streak', ...base, label, runs, ...(result ? { result } : {}) };
+      }
+      case 'banner': {
+        const t = str(b.text);
+        return spoken(t, 4, 10) ? { kind: 'banner', ...base, text: t } : null;
+      }
+      case 'stamps': {
+        const names = (Array.isArray(b.names) ? b.names : []).map(str).filter(Boolean).slice(0, 3);
+        const stamp = str(b.stamp); const title = str(b.title);
+        if (names.length < 2 || !names.every((n) => spoken(n, 2, 6)) || !spoken(stamp, 1, 4)) return null;
+        return { kind: 'stamps', ...base, names, stamp, tone: tone(b.tone), ...(title && len(title) <= 8 ? { title } : {}) };
+      }
+      case 'chip': {
+        const t = str(b.text); const value = str(b.value);
+        if (!spoken(t, 2, 8)) return null;
+        // 重點詞：有數字照數字驗，沒數字要是原話；驗不過只拿掉重點詞，標籤留著
+        const okValue = value && len(value) <= 8 && (/\d/.test(value) ? numsOk(value) && spoken(value, 1, 8) : spoken(value, 1, 8));
+        return { kind: 'chip', ...base, text: t, tone: tone(b.tone), ...(okValue ? { value } : {}) };
+      }
+      case 'stamp': {
+        const t = str(b.text);
+        return spoken(t, 3, 10) ? { kind: 'stamp', ...base, text: t, tone: tone(b.tone) } : null;
+      }
+      default: return null;
+    }
+  }).filter(Boolean).sort((x, y) => x.startCharIdx - y.startCharIdx);
+
+  const out = [];
+  let banners = 0;
+  let big = 0;
+  let small = 0;
+  for (const b of cands) {
+    const isSmall = SMALL_KINDS.includes(b.kind);
+    if ((isSmall ? small >= BLOCK_SMALL_MAX : big >= BLOCK_MAX) || overlaps(b.startCharIdx, b.endCharIdx)) continue;
+    if (b.kind === 'banner' && ++banners > 2) continue;
+    if (isSmall) small++; else big++;
+    busy.push([b.startCharIdx, b.endCharIdx]);
+    out.push(b);
+  }
+  return out;
+}
+
+/**
  * 句子最後一張圖留到句子講完（2026-11-12 使用者：「有的圖出現一秒不到就沒了，如果是這段落連續出現圖片後的
  * 最後一張圖，可以讓他多出現到後面句子講完嗎」）。
  * 例：「台郡、和益、德淵，逆勢飆漲停！」Claude 只配到「德淵」兩個字（0.3 秒）→ 德淵那張延到「漲停」講完。
@@ -391,5 +546,5 @@ function holdStacks(shots, units, motions = []) {
   return sorted;
 }
 
-module.exports = { SYSTEM_PROMPT, holdStacks, HOLD_CHARS, ocrSummary, buildPrompt, parseReply, resolveImage, parseMotions, parseFacts, motionWindows, mergeSameImage, extendToSentenceEnd,
+module.exports = { parseBlocks, blockPromptLines, BLOCK_MAX, BLOCK_SMALL_MAX, SYSTEM_PROMPT, holdStacks, HOLD_CHARS, ocrSummary, buildPrompt, parseReply, resolveImage, parseMotions, parseFacts, motionWindows, mergeSameImage, extendToSentenceEnd,
   outlookMotion, clipSegments, applyHints };

@@ -46,6 +46,31 @@ const SCRIPT_CHAR_TIMES: ScriptCharTime[] = subtitles._scriptCharTimes ?? [];
 /** cleaned script 原文，跟 SCRIPT_CHAR_TIMES 同長度、同索引（correct-subtitles.js 第 8b 步寫入；舊 state 沒有 → ''）。 */
 const SCRIPT_TEXT: string = subtitles._scriptText ?? '';
 
+/**
+ * 「這個詞是第幾秒唸到的」（2026-12-31 活潑版積木的對字）：在 [startCharIdx, endCharIdx] 這段旁白裡找 needle
+ * （不計逗號、空白與標點），回傳它第一個字開始的秒數；找不到回 null（呼叫端要有退路）。
+ * 旁白原文是發音替換後的字（例「下碟」），替換過的詞會找不到 —— 所以數字優先拿來找。
+ */
+export function spokenAtSec(startCharIdx: number, endCharIdx: number, needle: string): number | null {
+  if (!SCRIPT_TEXT || startCharIdx < 0 || endCharIdx >= SCRIPT_CHAR_TIMES.length || endCharIdx < startCharIdx) return null;
+  const strip = (s: string) => s.replace(/[\s,，。、！!？?：:；;「」『』（）()…—+＋%％▲▼]/g, '');
+  const want = strip(needle);
+  if (!want) return null;
+  // 逐字對：旁白裡的逗號等符號跳過，才對得上「39,075」「4,695億」
+  for (let i = startCharIdx; i <= endCharIdx; i++) {
+    let k = 0;
+    let j = i;
+    while (j <= endCharIdx && k < want.length) {
+      const ch = SCRIPT_TEXT[j];
+      if (strip(ch) === '') { if (k === 0) break; j++; continue; }
+      if (ch !== want[k]) break;
+      k++; j++;
+    }
+    if (k === want.length) return SCRIPT_CHAR_TIMES[i]?.start ?? null;
+  }
+  return null;
+}
+
 export function resolveByCharIdx(
   startCharIdx: number,
   endCharIdx: number

@@ -1623,6 +1623,9 @@ async function generateDapanAvatar(scriptText, avatarId, minimaxVoiceId, title, 
   const made = plan.parts.reduce((n, p) => n + p.end - p.start, 0);
   log(`✂️ 分段產講者：產 ${plan.parts.length} 段共 ${made.toFixed(1)} 秒（全長 ${plan.audioEnd.toFixed(1)} 秒，`
     + `動態整片蓋住的 ${plan.skippedSec.toFixed(1)} 秒不產）\n   要產：${fmtRanges(plan.parts)}\n   跳過：${fmtRanges(plan.skips)}`);
+  // 動態小影片提早做（2026-12-31）：這時字幕秒數（MiniMax 音檔轉的）與動態位置都有了，
+  // 等 HeyGen 的這一分多鐘機器是閒的。main() 在重轉字幕前會等它跑完，renderMotionClips() 再確認秒數有沒有變。
+  earlyMotion = startEarlyMotion();
   const files = await generateAvatarParts(mp3, plan.parts, avatarId, title);
   const delay = commonDelay(files);
   log("組回一支完整長度的 heygen.mp4（聲音整條用 MiniMax 原檔）");
@@ -1987,6 +1990,14 @@ async function main() {
 
   // 6. 跑 Remotion 後製（transcribe / correct-subtitles 兩版型共用；parse-script / 配圖 / render 各自版本）
   log("開始 Remotion 後製");
+  // 提早做的動態要在重轉字幕之前跑完：它讀的是 src/subtitles.json，轉字幕會整份重寫
+  let early = null;
+  if (earlyMotion) {
+    early = await earlyMotion;
+    earlyMotionResult = early;
+    log((early.ok ? "🤖 動態小影片（提早做）：\n" : "⚠️ 動態小影片提早做沒成功（後面照原本的做法重做）：\n")
+      + (early.stdout.trim() || early.stderr.trim()).slice(-1500));
+  }
   transcribeWithRetry();
   if (claudeTitle) {
     const r = await claudeTitle;
@@ -2021,20 +2032,49 @@ async function main() {
  *    降級時要把 motion.generated.json 清空 —— 不清的話會沿用上一支的內容，
  *    貼上別支影片的動態畫面（而且完全沒有錯誤訊息）。
  */
-function renderMotionClips() {
-  const motionGenerated = resolve(PROJECT_DIR, "src/MotionClip/motion.generated.json");
-  // 先清掉上一支殘留的動態檔。這些檔名不符合 cleanStaleStaging 的版型前綴規則（dapan-／midday-…），
-  // 它不會幫忙清；上一支有 2 段、這支只有 1 段的話，motion-2-*.mp4 會留著佔空間。
+/** 清掉上一支殘留的動態檔。這些檔名不符合 cleanStaleStaging 的版型前綴規則（dapan-／midday-…），
+ *  它不會幫忙清；上一支有 2 段、這支只有 1 段的話，motion-2-*.mp4 會留著佔空間。 */
+function clearMotionFiles() {
   try {
     const pub = resolve(PROJECT_DIR, "public");
     for (const f of require("fs").readdirSync(pub)) {
       if (/^motion-\d+-[pl]\.mp4$/.test(f)) require("fs").unlinkSync(resolve(pub, f));
     }
   } catch (e) { /* 清不掉不是致命的，下面照跑 */ }
+}
+
+/**
+ * 等 HeyGen 的空檔先把動態小影片做好（只有大盤小報分段產講者那條路會呼叫，見 generateDapanAvatar）。
+ * 回傳 runBackground 的 promise；沒有 Claude 排的動態位置就回 null（照舊等到後面再做）。
+ * 失敗不處理 —— renderMotionClips() 看到沒成功就照原本的做法重做一次。
+ */
+let earlyMotion = null;
+/** 提早做的結果（main() 等它跑完後填），renderMotionClips() 讀 */
+let earlyMotionResult = null;
+function startEarlyMotion() {
+  if (!existsSync(CLAUDE_MOTION_FILE)) return null;
+  clearMotionFiles();
+  return runBackground(`node scripts/render-motion.js --template=${TEMPLATE} --input=public/claude-motion.json`, "動態小影片（提早做）");
+}
+
+function renderMotionClips() {
+  const early = earlyMotionResult;
+  const motionGenerated = resolve(PROJECT_DIR, "src/MotionClip/motion.generated.json");
+  const claudeMotion = resolve(PROJECT_DIR, "public/claude-motion.json");
+  // 提早做成功了：只確認參數與秒數有沒有變（--if-changed），沒變就不重做
+  if (early && early.ok && TEMPLATE === "dapan" && existsSync(claudeMotion)) {
+    try {
+      log("🤖 動態小影片已在等 HeyGen 時做好，確認字幕秒數有沒有變");
+      run(`npm run render-motion -- --if-changed --template=${TEMPLATE} --input=public/claude-motion.json`);
+      return;
+    } catch (e) {
+      log("⚠️ 確認提早做的動態時出錯，照原本的做法重做：" + e.message);
+    }
+  }
+  clearMotionFiles();
 
   try {
     // Claude 排了動態（大盤小報，2026-11-12）就用它的位置，人工設的動態這支不用
-    const claudeMotion = resolve(PROJECT_DIR, "public/claude-motion.json");
     if (TEMPLATE === "dapan" && existsSync(claudeMotion)) {
       log("🤖 動態小影片用 Claude 排的位置（public/claude-motion.json）");
       run(`npm run render-motion -- --template=${TEMPLATE} --input=public/claude-motion.json`);

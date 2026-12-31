@@ -51,6 +51,9 @@ build/
 /90_系統/應用程式/scripts/_vision-trial/ocr-vision
 /90_系統/應用程式/scripts/_vision-trial/out/
 
+# 活潑版音效：來源授權未確認可公開，各台機器自己放（缺檔時不出聲）
+/共用素材/大盤小報/音效/
+
 # 舊路徑的殘留亦不收錄
 /jobs/
 /backups/

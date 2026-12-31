@@ -62,6 +62,35 @@ function inputSignature(entriesRaw, subs) {
   return h.digest('hex').slice(0, 16);
 }
 
+/**
+ * 時間對照（2026-12-31）：動態提早到「等 HeyGen」的空檔做，用的是 MiniMax 音檔轉出來的秒數；
+ * HeyGen 回來後會再轉一次字幕，秒數可能差幾毫秒，指紋就對不上、白白重做一次。
+ * 所以另外記下每一段動態範圍裡每個字的開始秒數與片長：參數一模一樣、字數一樣、
+ * 每個字與片長都差不到 TIMING_TOLERANCE_SEC（約一格半）就當作沒變。超過就照舊重做。
+ */
+const TIMES_FILE = path.join(ROOT, 'src', 'MotionClip', 'motion-times.generated.json');
+const TIMING_TOLERANCE_SEC = 0.05;
+function timingProbe(raw, entries, subs, heygenEnd) {
+  return {
+    raw: crypto.createHash('sha1').update(String(raw || '')).digest('hex'),
+    heygenEnd,
+    ranges: entries.map((entry, idx) => {
+      const r = resolveRange(entry, subs, idx);
+      return subs.times.slice(r.startCharIdx, r.endCharIdx + 1).map((t) => (t && typeof t.start === 'number' ? t.start : null));
+    }),
+  };
+}
+function timingClose(a, b, tol = TIMING_TOLERANCE_SEC) {
+  if (!a || !b || a.raw !== b.raw) return false;
+  if (!(Math.abs((a.heygenEnd || 0) - (b.heygenEnd || 0)) <= tol)) return false;
+  if (!Array.isArray(a.ranges) || !Array.isArray(b.ranges) || a.ranges.length !== b.ranges.length) return false;
+  return a.ranges.every((ra, i) => {
+    const rb = b.ranges[i];
+    return Array.isArray(rb) && ra.length === rb.length
+      && ra.every((x, k) => (x === null || rb[k] === null ? x === rb[k] : Math.abs(x - rb[k]) <= tol));
+  });
+}
+
 const args = process.argv.slice(2);
 const argOf = (k, d) => {
   const a = args.find((x) => x.startsWith(`--${k}=`));
@@ -336,6 +365,16 @@ function main() {
       log('ℹ️ 動態的參數與字幕都沒變，沿用上次的結果（不重跑）');
       return;
     }
+    // 指紋對不上，但可能只是重轉字幕後秒數差幾毫秒（見 timingProbe）
+    let before = null;
+    try { before = JSON.parse(fs.readFileSync(TIMES_FILE, 'utf-8')); } catch (_) {}
+    let now = null;
+    try { now = timingProbe(raw, entries, subs, heygenDurationSec()); } catch (_) {}
+    if (before && now && fs.existsSync(OUT_JSON) && timingClose(before, now)) {
+      log(`ℹ️ 動態的參數沒變、每個字的秒數都差不到 ${TIMING_TOLERANCE_SEC} 秒，沿用提早做好的結果（不重跑）`);
+      fs.writeFileSync(SIG_FILE, signature);
+      return;
+    }
   }
   const generated = [];
 
@@ -407,6 +446,7 @@ function main() {
   // 指紋放在陣列外面會讓渲染端的型別變複雜，所以塞進每一筆（渲染端忽略底線開頭的欄位）
   fs.writeFileSync(OUT_JSON, JSON.stringify(generated, null, 2) + '\n');
   fs.writeFileSync(SIG_FILE, signature);
+  try { fs.writeFileSync(TIMES_FILE, JSON.stringify(timingProbe(raw, entries, subs, heygenDurationSec())) + '\n'); } catch (_) { /* 記不了只是下次不能沿用 */ }
   log(`\n✅ 完成：${generated.length} 段動態，已寫入 ${path.relative(ROOT, OUT_JSON)}`);
 }
 
@@ -420,4 +460,4 @@ if (require.main === module) {
 }
 
 // 純計算的部分獨立出來給測試用（不碰檔案系統、不呼叫 remotion）
-module.exports = { orientationsFor, TEMPLATE_MOTION, resolveRange, resolveItemTimes, heroFirst, keywordOf, ORIENTATIONS, finishOutlook };
+module.exports = { timingProbe, timingClose, orientationsFor, TEMPLATE_MOTION, resolveRange, resolveItemTimes, heroFirst, keywordOf, ORIENTATIONS, finishOutlook };

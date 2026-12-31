@@ -164,7 +164,7 @@ function pickCard({ imagePath, words, width, height, steps, page, note = '', exa
  *   motions＝動態小影片的位置（開頭一段、結尾一段，不跟截圖段重疊）
  * 跟 pick() 同一個開關（CELL_PICKER=off 就不呼叫）。
  */
-function planAssignments({ units, images, note = '', outlook = null, lessons = [] }) {
+function planAssignments({ units, images, note = '', outlook = null, lessons = [], blocks = false }) {
   if (!enabled()) return { status: 'off' };
   if (ENGINE !== 'claude-cli') return { status: 'failed', error: `不認得的 CELL_PICKER：${ENGINE}` };
   if (!images.length) return { status: 'failed', error: '沒有截圖' };
@@ -176,7 +176,7 @@ function planAssignments({ units, images, note = '', outlook = null, lessons = [
     // 標籤只寫檔名：另外編「圖N」會跟 shotN 混淆（2026-11-13，「圖3（shot11.png）」被回成 shot3.png）
     return { file: im.file, label: `${im.file}${zh ? `（${zh}）` : ''}`, ocr: planner.ocrSummary(im.words), hint: im.hint || null };
   });
-  const prompt = planner.buildPrompt({ units, images: listed, note, outlook, lessons });
+  const prompt = planner.buildPrompt({ units, images: listed, note, outlook, lessons, blocks });
   const ask = (text) => runClaude({
     model: MODEL,
     prompt: text,

@@ -997,6 +997,21 @@ function redoCard(job) {
     placeholder: '例：開頭的動態改講外資賣超／結尾動態用排行卡列三檔營收／台積電那段不要放截圖',
     style: 'width:100%;margin-top:10px;font-size:14px;padding:8px;border-radius:8px;box-sizing:border-box',
   }) : null;
+  // 剪輯風格（2026-12-31，只有大盤小報）：預設照這支原本的；這支沒記（功能上線前的工作）＝舊版
+  let style = job.style === 'lively' ? 'lively' : 'classic';
+  const styleRow = job.template === 'dapan' ? el('div', { style: 'margin-top:12px' },
+    el('div', { style: 'font-size:13px;color:var(--dim);margin-bottom:6px' }, '剪輯風格'),
+    (() => {
+      const row = el('div', { class: 'modes', style: 'max-width:360px' });
+      const draw = () => {
+        row.innerHTML = '';
+        for (const [key, label] of [['classic', '舊版'], ['lively', '活潑版（試用）']]) {
+          row.appendChild(el('div', { class: style === key ? 'on' : '', onclick: () => { style = key; draw(); } }, label));
+        }
+      };
+      draw();
+      return row;
+    })()) : null;
   return el('div', { class: 'card' },
     el('h2', {}, '重新出片'),
     auto ? el('div', { class: 'note', html:
@@ -1013,6 +1028,7 @@ function redoCard(job) {
       + '等你 —— 到那裡再拖框、改範圍、換圖、加減段、標重點詞，確認了才真的出片。<br>'
       + '<b>稿件不能改</b> —— 標注是照字元位置對到稿件的，改一個字後面的框就會跑掉。'
       + '要改稿請重新建立一支工作。' }),
+    styleRow,
     el('div', { style: 'margin-top:14px' },
       el('button', { class: 'ghost', onclick: async (e) => {
         const btn = e.target;
@@ -1022,7 +1038,7 @@ function redoCard(job) {
           const r = await api(`/api/jobs/${job.id}/redo`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ note: noteBox ? noteBox.value.trim() : '' }),
+            body: JSON.stringify({ note: noteBox ? noteBox.value.trim() : '', ...(styleRow ? { style } : {}) }),
           });
           openJob = r.job.id;
           jobSig = null;
