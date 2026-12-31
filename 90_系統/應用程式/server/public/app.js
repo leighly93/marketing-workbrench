@@ -1005,7 +1005,7 @@ function redoCard(job) {
       const row = el('div', { class: 'modes', style: 'max-width:360px' });
       const draw = () => {
         row.innerHTML = '';
-        for (const [key, label] of [['classic', '舊版'], ['lively', '活潑版（試用）']]) {
+        for (const [key, label] of [['classic', '舊版'], ['lively', '活潑版']]) {
           row.appendChild(el('div', { class: style === key ? 'on' : '', onclick: () => { style = key; draw(); } }, label));
         }
       };

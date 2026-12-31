@@ -3,7 +3,7 @@
 // 大盤小報活潑版（2026-12-31，規則見 02_影片模板/大盤小報/活潑版基準.md）。
 //
 // 這支盯三件容易靜默失效的事：
-//   ① 風格開關：新工作舊版、重新出片可以選活潑版；選了活潑版要真的放進 input/，沒選不能留著上一次的。
+//   ① 風格開關：新工作活潑版（上線前的舊工作當舊版）、重新出片可以改選；選了活潑版要真的放進 input/，沒選不能留著上一次的。
 //   ④ 動態積木：畫面上的數字與名稱一定要是旁白講過的，驗不過的整塊丟掉。
 //   ② 動態提早做：重轉字幕後秒數只差幾毫秒要沿用，差多了或參數變了一定要重做。
 //   ③ 舊工作不能自己變樣：畫面端沒讀到 style 時要當舊版。
@@ -34,6 +34,14 @@ function doneJob(root, id, extra = {}) {
   write(workFile(root, id, 'state', 'public', 'heygen.mp4'), '講者影片');
   return id;
 }
+
+test('新增工作：大盤小報預設活潑版，素材裡放 video-style.txt', async (t) => {
+  const root = fixture(t);
+  const request = loadServer(root, { childProcess: 假子程序, idleTimers: true });
+  const job = (await request('POST', '/api/jobs', { template: 'dapan', title: '測試', body: '今天台股上漲。', owner: '測試' })).body.job;
+  assert.equal(job.style, 'lively');
+  assert.equal(fs.readFileSync(styleFile(root, job), 'utf8').trim(), 'lively');
+});
 
 test('重新出片：沒選風格 → 功能上線前的工作當舊版，不放 video-style.txt', async (t) => {
   const root = fixture(t);

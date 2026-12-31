@@ -158,7 +158,7 @@ try {
 meta.factCards = factCards;
 if (factCards.length) console.log(`🧾 補充字卡 ${factCards.length} 張：${factCards.map((f) => f.items.map((it) => `${it.label} ${it.value}`).join('｜')).join('；')}`);
 
-// ─── 剪輯風格（2026-12-31）：預設舊版；重新出片選「活潑版」時伺服器會放 public/video-style.txt（內容 lively）───
+// ─── 剪輯風格（2026-12-31）：沒有檔就是舊版；新工作與重新出片選「活潑版」時伺服器會放 public/video-style.txt（內容 lively）───
 // 每支都要重寫，不然會帶到上一支的設定。畫面端讀 video-meta.json.style（DapanLandscapeComposition.tsx）。
 {
   let want = '';

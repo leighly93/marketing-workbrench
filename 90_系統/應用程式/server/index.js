@@ -3243,8 +3243,9 @@ const server = http.createServer(async (req, res) => {
         emotion: normalizeEmotion(body.emotion),
         brand: body.brand ? String(body.brand) : null,
         autoApprove: !!body.autoApprove,
-        // 大盤小報新工作一律舊版（2026-12-31）；要試活潑版在成品頁「重新出片」選
-        ...(body.template === 'dapan' ? { style: 'classic' } : {}),
+        // 大盤小報新工作預設活潑版（2026-12-31 使用者：「預設可以改成活潑版了」）；要舊版在成品頁「重新出片」選。
+        // 功能上線前的工作沒有這個欄位，重新出片時當舊版（見 redo）。
+        ...(body.template === 'dapan' ? { style: 'lively' } : {}),
       };
       // 共用詞庫在這裡就併進 script.txt —— 之後整條 pipeline 都不知道有這回事，
       // 而且這支工作的 script.txt 永遠留著「當時實際套了哪些規則」。
@@ -3263,6 +3264,7 @@ const server = http.createServer(async (req, res) => {
       ensureDir(jobPath(job.id, 'input'));
       fs.writeFileSync(jobPath(job.id, 'input', 'script.txt'),
         buildScript({ voice: voiceSection(own, shared), title, body: body.body }));
+      if (job.style === 'lively') fs.writeFileSync(jobPath(job.id, 'input', VIDEO_STYLE_FILE), 'lively\n');
       JOBS.unshift(job);
       saveJob(job);
       reportOwnVoiceRules(job, own);
